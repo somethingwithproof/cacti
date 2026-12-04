@@ -1120,7 +1120,7 @@ function boost_process_local_data_ids(int $last_id, int $child, mixed $rrdtool_p
 		// initialize some variables
 		$rrd_tmpl           = '';
 		$rrd_tmplp          = [];
-		$rrd_tmplpts        = 0;
+		$rrd_tmplpts        = [];
 		$rrd_path           = '';
 		$nt_rrd_field_names = [];
 		$tv_tmpl            = [];

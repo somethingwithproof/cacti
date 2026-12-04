@@ -31,7 +31,8 @@ function db_fetch_assoc(string $sql) : array|false {
 	return $GLOBALS['fixture_tables'][$table] ?? [['source' => $table]];
 }
 
-function replicate_out_table(mixed $db_conn, array &$data, string $table, int $remote_poller_id, bool $truncate = true, mixed $exclude = false) : void {
+function replicate_out_table(mixed $db_conn, array &$data, string $table, int $remote_poller_id, bool $truncate = true, mixed $exclude = false, int $level = 0, ?bool &$written = null) : void {
+	$written = true;
 	check($db_conn === $GLOBALS['fixture_connection'] && $remote_poller_id === 2, 'Wrong collector for ' . $table);
 
 	if ($data === [['filtered' => true]]) {
@@ -53,6 +54,10 @@ function poller_connect_to_remote(int $remote_poller_id) : mixed {
 
 // The filtered data, settings, plugin hook, and collector stats paths use separate policies.
 function db_fetch_assoc_prepared(string $sql, array $params) : array {
+	if (str_contains($sql, 'FROM settings')) {
+		return [];
+	}
+
 	return [['filtered' => true]];
 }
 
@@ -82,6 +87,7 @@ function replicate_log(string $message) : void {
 }
 
 $source = dirname(__DIR__, 3) . '/lib/poller.php';
+\cacti_fixture_source_function($source, 'poller_read_replication_rows', __NAMESPACE__);
 \cacti_fixture_source_function($source, 'replicate_out_full_tables', __NAMESPACE__);
 \cacti_fixture_source_function($source, 'replicate_out', __NAMESPACE__);
 

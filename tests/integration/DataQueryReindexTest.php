@@ -823,6 +823,24 @@ test('a rollback the server already performed still reports the failed refresh',
 		->and($GLOBALS['dq_replicated'])->toBe([]);
 });
 
+test('an unreadable reindex input preserves the last baseline', function (int $method, string $failed_query) {
+	sql('UPDATE host_snmp_query SET reindex_method = ?', [$method]);
+	sql("INSERT INTO poller_reindex (host_id,data_query_id,action,op,assert_value,arg1,present) VALUES (1,1,1,'=','2','count',1)");
+	$before                 = cache_snapshot('poller_reindex');
+	$GLOBALS['dq_failure']  = $failed_query;
+
+	expect(update_reindex_cache(1, 1))->toBeFalse()
+		->and($GLOBALS['dq_failure_hits'])->toBe(1)
+		->and(cache_snapshot('poller_reindex'))->toBe($before)
+		->and($GLOBALS['dq_replicated'])->toBe([]);
+})->with([
+	'device'              => [DATA_QUERY_AUTOINDEX_INDEX_NUM_CHANGE, '/FROM host\s+WHERE id/'],
+	'association'         => [DATA_QUERY_AUTOINDEX_INDEX_NUM_CHANGE, '/FROM host_snmp_query/'],
+	'query type'          => [DATA_QUERY_AUTOINDEX_INDEX_NUM_CHANGE, '/FROM data_input/'],
+	'index count'         => [DATA_QUERY_AUTOINDEX_INDEX_NUM_CHANGE, '/SELECT DISTINCT .*snmp_index/s'],
+	'verification fields' => [DATA_QUERY_AUTOINDEX_FIELD_VERIFICATION, '/snmp_index, oid, field_value/']
+]);
+
 test('a reindex baseline that cannot start or lock keeps the old baseline', function ($stage) {
 	sql("INSERT INTO poller_reindex (host_id,data_query_id,action,op,assert_value,arg1,present) VALUES (1,1,1,'=','2','count',1)");
 	$before = cache_snapshot('poller_reindex');

@@ -657,7 +657,7 @@ function boost_flush_output_batch(array $value_tuples, mixed $conn = false) : bo
  * @return bool Returns `false` if the boost functionality is enabled and processed,
  *              or `true` if the boost functionality is disabled or bypassed.
  */
-function boost_poller_on_demand(array &$results, ?bool &$staged = null) : bool {
+function boost_poller_on_demand(array $results, ?bool &$staged = null) : bool {
 	$staged = false;
 
 	if (read_config_option('boost_rrd_update_enable') == 'on' || POLLER_ID > 1) {

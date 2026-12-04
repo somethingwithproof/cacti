@@ -311,6 +311,13 @@ test('registry locking fails closed without a usable database connection', funct
 	expect(cacti_process_registry_lock('poller', 'child', 1))->toBeFalse();
 });
 
+test('registration declines to start when the registry read loses its connection', function () {
+	registry_wire(registry_seed());
+	$GLOBALS['database_sessions'] = [];
+
+	expect(register_process_start_locked('poller', 'child', 1, 300))->toBeFalse();
+});
+
 test('registry locking temporarily enables the required database mode', function () {
 	$conn = registry_seed();
 	$conn->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_SILENT);

@@ -830,7 +830,7 @@ function dsstats_error_handler(int $errno, string $errmsg, string $filename, int
  *
  * @return void
  */
-function dsstats_poller_output(mixed &$rrd_update_array) : void {
+function dsstats_poller_output(mixed $rrd_update_array) : void {
 	static $ds_types = [];
 	static $ds_multi = [];
 
