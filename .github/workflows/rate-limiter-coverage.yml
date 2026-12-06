@@ -117,6 +117,8 @@ jobs:
           XDEBUG_MODE: coverage
         run: |
           set -euo pipefail
+          # Diagnostic probe only: sample load, memory and the busiest processes.
+          (while sleep 5; do echo "== $(date -u +%T) $(cut -d' ' -f1-3 /proc/loadavg) $(free -m | awk '/Mem:/{print "used="$3" avail="$7}') procs=$(ps -e --no-headers | wc -l) php=$(pgrep -c php)"; ps -eo pid,ppid,etimes,pcpu,rss,args --sort=-pcpu --no-headers | head -6 | cut -c1-200; done) &
           # Parallel workers start in include/, so the configuration path is absolute.
           include/vendor/bin/pest \
             --configuration="$GITHUB_WORKSPACE/tests/phpunit-rate-limiter.xml" \
