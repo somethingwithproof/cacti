@@ -2,7 +2,7 @@ name: Rate Limiter Coverage
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, chore/ratelimit-ci-probe]
     paths:
       - '.github/workflows/rate-limiter-coverage.yml'
       - '.github/actions/setup-php-composer/**'
