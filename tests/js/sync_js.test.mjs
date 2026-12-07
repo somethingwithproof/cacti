@@ -90,9 +90,14 @@ test('DOMPurify is pinned and generated from the matching npm release', () => {
 	const packageJson = JSON.parse(readFileSync('package.json', 'utf8'));
 	const source = 'node_modules/dompurify/dist/purify.js';
 
-	assert.equal(packageJson.dependencies.dompurify, '3.4.16');
+	const version = packageJson.dependencies.dompurify;
+	const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+	assert.match(version, /^\d+\.\d+\.\d+$/);
+	assert.equal(lock.packages['node_modules/dompurify'].version, version);
 	assert.equal(assetMap[source], 'include/js/purify.js');
-	assert.match(readFileSync(source, 'utf8'), /DOMPurify 3\.4\.16/);
+	const bundle = readFileSync(source, 'utf8');
+	assert.equal(bundle.match(/DOMPurify ([\d.]+) \|/)?.[1], version);
+	assert.equal(readFileSync(assetMap[source], 'utf8'), bundle);
 });
 
 test("screenfull's ESM export is rewritten to a global assignment", () => {
