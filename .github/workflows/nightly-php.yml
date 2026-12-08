@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           # The upgrade suite reads the schema of an earlier release from its tag.
-          ref: 8141b02cfed4f773173b12f8bbc2252f9d7b4bb8
+          ref: 128b338b1972d09bf5038225f38959689a0fe2fe
           fetch-depth: 0
           persist-credentials: false
 
@@ -48,11 +48,9 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - name: Build managed JavaScript
-        run: |
-          set -euo pipefail
-          npm ci --ignore-scripts
-          npm run postinstall --ignore-scripts
+      # The release gate tests the JavaScript assets committed at the selected SHA.
+      - name: Install Node test dependencies
+        run: npm ci --ignore-scripts
 
       - name: Setup locked PHP 8.3 dependencies
         uses: ./.github/actions/setup-php-composer
