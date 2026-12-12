@@ -24,7 +24,14 @@ DB_ROOT_PASS="${CACTI_DB_ROOT_PASS:-cactiroot}"
 # MariaDB/MySQL clients default to TLS certificate verification, so a plain
 # ping against the private test container can fail indefinitely. --skip-ssl
 # disables that handshake for this container-to-container link.
+# A bad host or password would otherwise loop forever and look like a hang.
+DB_WAIT_TRIES="${CACTI_DB_WAIT_TRIES:-90}"
 until mysqladmin ping -h "$DB_HOST" -uroot -p"$DB_ROOT_PASS" --skip-ssl --silent; do
+	DB_WAIT_TRIES=$((DB_WAIT_TRIES - 1))
+	if [ "$DB_WAIT_TRIES" -le 0 ]; then
+		echo "mariadb at ${DB_HOST} did not accept connections; giving up" >&2
+		exit 1
+	fi
 	echo "waiting for mariadb at ${DB_HOST}..."
 	sleep 2
 done
@@ -50,6 +57,11 @@ if ! mysql -h "$DB_HOST" -u"$DB_USER" -p"$DB_PASS" --skip-ssl "$DB_NAME" \
 		-e "SELECT 1 FROM settings LIMIT 1" >/dev/null 2>&1; then
 	echo "seeding cacti schema..."
 	mysql -h "$DB_HOST" -u"$DB_USER" -p"$DB_PASS" --skip-ssl "$DB_NAME" < /var/www/html/cacti.sql
+
+	# The web container serves Cacti at /var/www/html.
+	mysql -h "$DB_HOST" -u"$DB_USER" -p"$DB_PASS" --skip-ssl "$DB_NAME" -e \
+		"UPDATE package_repositories SET repo_location='/var/www/html/install/templates'
+		 WHERE repo_type=1 AND repo_location='/var/www/html/cacti/install/templates'"
 
 	# Mark the install complete so the UI does not redirect to the installer.
 	mysql -h "$DB_HOST" -u"$DB_USER" -p"$DB_PASS" --skip-ssl "$DB_NAME" -e \

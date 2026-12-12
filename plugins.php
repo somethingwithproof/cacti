@@ -164,14 +164,14 @@ if (isrv('plugin')) {
 	$display_action = ucwords(str_replace('_', ' ', $action));
 
 	if (!in_array($plugin, $pluginslist, true) && !in_array($action, $safe_actions, true)) {
-		raise_message('invalid_plugin', __esc('The action \'%s\' on Plugin \'%s\' can not be performed due to the Plugin in it\'s current state.', $display_action, $plugin), MESSAGE_LEVEL_ERROR);
+		raise_message('invalid_plugin', __('The action \'%s\' on Plugin \'%s\' can not be performed due to the Plugin in it\'s current state.', $display_action, $plugin), MESSAGE_LEVEL_ERROR);
 		header('Location: plugins.php');
 
 		exit;
 	}
 
 	if (in_array($plugin, $plugins_integrated, true)) {
-		raise_message('invalid_plugin_action', __esc('The action \'%s\' on Plugin \'%s\' can not be taken as the Plugin is integrated.', $display_action, $plugin), MESSAGE_LEVEL_ERROR);
+		raise_message('invalid_plugin_action', __('The action \'%s\' on Plugin \'%s\' can not be taken as the Plugin is integrated.', $display_action, $plugin), MESSAGE_LEVEL_ERROR);
 		header('Location: plugins.php');
 
 		exit;
@@ -278,7 +278,7 @@ switch($action) {
 		   depended-upon plugin (which would run its uninstall hook and drop its
 		   tables without the intended confirmation). */
 		if (is_dir(CACTI_PATH_PLUGINS . '/' . $plugin)) {
-			raise_message('force_remove_present', __esc('Plugin \'%s\' can not be Force Uninstalled because its directory is still present.  Use the normal Uninstall action instead.', $plugin), MESSAGE_LEVEL_ERROR);
+			raise_message('force_remove_present', __('Plugin \'%s\' can not be Force Uninstalled because its directory is still present.  Use the normal Uninstall action instead.', $plugin), MESSAGE_LEVEL_ERROR);
 
 			header('Location: plugins.php');
 
@@ -292,7 +292,7 @@ switch($action) {
 			['%' . $plugin . '%']);
 
 		if ($required != '') {
-			raise_message('force_remove_required', __esc('Plugin \'%s\' can not be Force Uninstalled because it is still required by: \'%s\'', $plugin, ucfirst($required)), MESSAGE_LEVEL_ERROR);
+			raise_message('force_remove_required', __('Plugin \'%s\' can not be Force Uninstalled because it is still required by: \'%s\'', $plugin, ucfirst($required)), MESSAGE_LEVEL_ERROR);
 
 			header('Location: plugins.php');
 
@@ -342,7 +342,7 @@ switch($action) {
 				AND status = 2',
 				[$plugin]);
 
-			raise_message('plugin_good', __esc('Plugin \'%s\' passed its configuration check and can be enabled.', $plugin), MESSAGE_LEVEL_INFO);
+			raise_message('plugin_good', __('Plugin \'%s\' passed its configuration check and can be enabled.', $plugin), MESSAGE_LEVEL_INFO);
 		}
 
 		header('Location: plugins.php');
@@ -660,7 +660,7 @@ function update_show_current() : void {
 	$table = plugins_load_temp_table();
 
 	$uninstall_msg   = __esc('Uninstalling this Plugin and may remove all Plugin Data and Settings.  If you really want to Uninstall the Plugin, click \'Uninstall\' below.  Otherwise click \'Cancel\'.');
-	$uninstall_title = __esc('Are you sure you want to Uninstall?');
+	$uninstall_title = __('Are you sure you want to Uninstall?');
 
 	/* JSON-encoded so the values are injected into JavaScript without inline
 	   PHP-in-quoted-string, and action=remove is carried in the dialog form
@@ -673,19 +673,19 @@ function update_show_current() : void {
 	]);
 
 	$rmdata_msg   = __esc('Removing Plugin Data and Settings for will remove all Plugin Data and Settings.  If you really want to Remove Data and Settings for this Plugin, click \'Remove Data\' below.  Otherwise click \'Cancel\'.');
-	$rmdata_title = __esc('Are you sure you want to Remove all Plugin Data and Settings?');
+	$rmdata_title = __('Are you sure you want to Remove all Plugin Data and Settings?');
 
 	$resarchive_msg   = __esc('Restoring this Plugin Archive will overwrite the current Plugin directory.  If you really want to Restore this Plugin Archive, click \'Restore\' below.  Otherwise click \'Cancel\'.');
-	$resarchive_title = __esc('Are you sure you want to Restore this Archive?');
+	$resarchive_title = __('Are you sure you want to Restore this Archive?');
 
 	$rmarchive_msg   = __esc('Deleting this Plugin Archive is not reversible without a table restore.  If you really want to Delete the Plugin Archive, click \'Delete\' below.  Otherwise click \'Cancel\'.');
-	$rmarchive_title = __esc('Are you sure you want to Delete this Archive?');
+	$rmarchive_title = __('Are you sure you want to Delete this Archive?');
 
 	$archive_msg   = __esc('Archiving makes a backup of the plugin that you may restore at a later date.  Before archiving, you may enter an archive note that will be stored with the Archive for later reference.  If you really want to Archive the Plugin, click \'Delete\' below.  Otherwise click \'Cancel\'.');
 
 	$archive_form  = '<form name="dialogForm" id="dialogForm"><p><b><label for="archive_note">' . __('Archive Note') . '</label></b>&nbsp;<input type="text" class="ui-state-default ui-corner-all" size="60" value="" name="archive_note" id="archive_note"></p></form>';
 
-	$archive_title = __esc('Are you sure you want to Archive this Plugin?');
+	$archive_title = __('Are you sure you want to Archive this Plugin?');
 
 	html_filter_start_box(__('Plugin Management'), '100%', false, true, 'center', '');
 
@@ -693,19 +693,19 @@ function update_show_current() : void {
 	<tr class='even noprint'>
 		<td class='noprint'>
 			<form id='form_plugins' method='get' action='plugins.php'>
-				<table class='filterTable'>
+				<table role='presentation' class='filterTable'>
 					<tr class='noprint'>
 						<td>
-							<?php print __('Search'); ?>
+							<label for='filter'><?php print __('Search'); ?></label>
 						</td>
 						<td>
 							<input type='text' class='ui-state-default ui-corner-all' id='filter' size='25' value='<?php print htmlerv('filter'); ?>'>
 						</td>
 						<td>
-							<?php print __('Status'); ?>
+							<label for='state'><?php print __('Status'); ?></label>
 						</td>
 						<td>
-							<select id='state' name='state' onChange='applyFilter()' data-defaultLabel='<?php print __('Status'); ?>'>
+							<select id='state' name='state' onChange='applyFilter()' data-defaultLabel='<?php print __esc('Status'); ?>'>
 								<option value='-99'<?php if (grv('state') == '-99') {?> selected<?php }?>><?php print __('Loaded on Disk'); ?></option>
 								<option value='0'<?php if (grv('state') == '0') {?> selected<?php }?>><?php print __('Loaded and Not Installed'); ?></option>
 								<option value='1'<?php if (grv('state') == '1') {?> selected<?php }?>><?php print __('Installed and Active'); ?></option>
@@ -722,7 +722,7 @@ function update_show_current() : void {
 							<?php print __('Tag Type'); ?>
 						</td>
 						<td>
-							<select id='type' name='type' onChange='applyFilter()' data-defaultLabel='<?php print __('All'); ?>'>
+							<select id='type' name='type' onChange='applyFilter()' data-defaultLabel='<?php print __esc('All'); ?>'>
 								<option value='-1'<?php if (grv('type') == '-1') {?> selected<?php }?>><?php print __('All'); ?></option>
 								<option value='1'<?php if (grv('type') == '1') {?> selected<?php }?>><?php print __('Non Develop'); ?></option>
 								<option value='2'<?php if (grv('type') == '2') {?> selected<?php }?>><?php print __('Develop'); ?></option>
@@ -733,10 +733,10 @@ function update_show_current() : void {
 						<td><input type='hidden' id='type' value='-1'></td>
 						<?php } ?>
 						<td>
-							<?php print __('Plugins'); ?>
+							<label for='rows'><?php print __('Plugins'); ?></label>
 						</td>
 						<td>
-							<select id='rows' name='rows' onChange='applyFilter()' data-defaultLabel='<?php print __('Plugins'); ?>'>
+							<select id='rows' name='rows' onChange='applyFilter()' data-defaultLabel='<?php print __esc('Plugins'); ?>'>
 								<option value='-1'<?php print (grv('rows') == '-1' ? ' selected>' : '>') . __('Default'); ?></option>
 								<?php
 								if (cacti_sizeof($item_rows) > 0) {
@@ -839,7 +839,14 @@ function update_show_current() : void {
 
 				$.get(url, function(data) {
 					if (data != '') {
-						var message = "<div id='pidialog' style='display:none;'><div>"+DOMPurify.sanitize(data)+'</div></div>';
+						var content = $('<div>').html(DOMPurify.sanitize(data));
+
+						// Keep the Plugins page open when following README or ChangeLog links
+						content.find('a[href]').filter(function() {
+							return /^\s*https?:\/\//i.test($(this).attr('href'));
+						}).attr({target: '_blank', rel: 'noopener noreferrer'});
+
+						var message = $("<div id='pidialog' style='display:none;'>").append(content);
 
 						if ($('#pidialog').length == 0) {
 							$('#main').append(message);
@@ -930,11 +937,11 @@ function update_show_current() : void {
 				$('.pirestore').rebind('click', function(event) {
 					event.preventDefault();
 
-					var dialogTitle    = '<?php print $resarchive_title; ?>';
-					var dialogMessage  = '<?php print $resarchive_msg; ?>';
+					var dialogTitle    = <?php print json_encode($resarchive_title); ?>;
+					var dialogMessage  = <?php print json_encode($resarchive_msg); ?>;
 					var dialogForm     = '';
-					var buttonContinue = '<?php print __('Restore Archive'); ?>';
-					var buttonCancel   = '<?php print __('Cancel'); ?>';
+					var buttonContinue = <?php print json_encode(__('Restore Archive')); ?>;
+					var buttonCancel   = <?php print json_encode(__('Cancel')); ?>;
 					var url            = $(this).attr('href');
 
 					displayDialog(url, dialogTitle, dialogMessage, dialogForm, buttonContinue, buttonCancel, 80, 400);
@@ -943,11 +950,11 @@ function update_show_current() : void {
 				$('.pirmarchive').rebind('click', function(event) {
 					event.preventDefault();
 
-					var dialogTitle    = '<?php print $rmarchive_title; ?>';
-					var dialogMessage  = '<?php print $rmarchive_msg; ?>';
+					var dialogTitle    = <?php print json_encode($rmarchive_title); ?>;
+					var dialogMessage  = <?php print json_encode($rmarchive_msg); ?>;
 					var dialogForm     = '';
-					var buttonContinue = '<?php print __('Delete Archive'); ?>';
-					var buttonCancel   = '<?php print __('Cancel'); ?>';
+					var buttonContinue = <?php print json_encode(__('Delete Archive')); ?>;
+					var buttonCancel   = <?php print json_encode(__('Cancel')); ?>;
 					var url            = $(this).attr('href');
 
 					displayDialog(url, dialogTitle, dialogMessage, dialogForm, buttonContinue, buttonCancel, 80, 400);
@@ -956,11 +963,11 @@ function update_show_current() : void {
 				$('.piarchive').rebind('click', function(event) {
 					event.preventDefault();
 
-					var dialogTitle    = '<?php print $archive_title; ?>';
-					var dialogMessage  = '<?php print $archive_msg; ?>';
-					var dialogForm     = '<?php print $archive_form; ?>';
-					var buttonContinue = '<?php print __('Archive Plugin'); ?>';
-					var buttonCancel   = '<?php print __('Cancel'); ?>';
+					var dialogTitle    = <?php print json_encode($archive_title); ?>;
+					var dialogMessage  = <?php print json_encode($archive_msg); ?>;
+					var dialogForm     = <?php print cacti_js_encode($archive_form); ?>;
+					var buttonContinue = <?php print json_encode(__('Archive Plugin')); ?>;
+					var buttonCancel   = <?php print json_encode(__('Cancel')); ?>;
 					var url            = $(this).attr('href');
 
 					displayDialog(url, dialogTitle, dialogMessage, dialogForm, buttonContinue, buttonCancel, 120, 600);
@@ -969,11 +976,11 @@ function update_show_current() : void {
 				$('.pirmdata').rebind('click', function(event) {
 					event.preventDefault();
 
-					var dialogTitle    = '<?php print $rmdata_title; ?>';
-					var dialogMessage  = '<?php print $rmdata_msg; ?>';
+					var dialogTitle    = <?php print json_encode($rmdata_title); ?>;
+					var dialogMessage  = <?php print json_encode($rmdata_msg); ?>;
 					var dialogForm     = '';
-					var buttonContinue = '<?php print __('Remove Data'); ?>';
-					var buttonCancel   = '<?php print __('Cancel'); ?>';
+					var buttonContinue = <?php print json_encode(__('Remove Data')); ?>;
+					var buttonCancel   = <?php print json_encode(__('Cancel')); ?>;
 					var url            = $(this).attr('href');
 
 					displayDialog(url, dialogTitle, dialogMessage, dialogForm, buttonContinue, buttonCancel, 80, 400);
@@ -982,11 +989,11 @@ function update_show_current() : void {
 				$('.piuninstall').rebind('click', function(event) {
 					event.preventDefault();
 
-					var dialogTitle    = '<?php print $uninstall_title; ?>';
-					var dialogMessage  = '<?php print $uninstall_msg; ?>';
+					var dialogTitle    = <?php print json_encode($uninstall_title); ?>;
+					var dialogMessage  = <?php print json_encode($uninstall_msg); ?>;
 					var dialogForm     = '';
-					var buttonContinue = '<?php print __('Uninstall'); ?>';
-					var buttonCancel   = '<?php print __('Cancel'); ?>';
+					var buttonContinue = <?php print json_encode(__('Uninstall')); ?>;
+					var buttonCancel   = <?php print json_encode(__('Cancel')); ?>;
 					var url            = $(this).attr('href');
 
 					displayDialog(url, dialogTitle, dialogMessage, dialogForm, buttonContinue, buttonCancel, 80, 400);
@@ -1022,7 +1029,7 @@ function update_show_current() : void {
 				$('.pireadme').rebind('click', function(event) {
 					event.preventDefault();
 
-					var dialogTitle   = '<?php print __esc('Plugin Reame File'); ?>';
+					var dialogTitle   = <?php print json_encode(__('Plugin Reame File')); ?>;
 					var url           = $(this).attr('href');
 
 					displayFileDialog(url, dialogTitle, 400, 700);
@@ -1050,17 +1057,6 @@ function update_show_current() : void {
 	if (grv('filter') != '') {
 		switch(grv('state')) {
 			case 8:
-				$sql_where = 'WHERE (
-					pi.description LIKE ' . '?' . ' OR
-					pi.author LIKE ' . '?' . ' OR
-					pa.plugin LIKE ' . '?' . ' OR
-					pa.webpage LIKE ' . '?' . ' OR
-					pa.description LIKE ' . '?' . ' OR
-					pa.author LIKE ' . '?' . ' OR
-					pi.plugin LIKE ' . '?' .
-				')';
-
-				break;
 			case 6:
 				$sql_where = 'WHERE (
 					pi.description LIKE ' . '?' . ' OR
@@ -1091,38 +1087,38 @@ function update_show_current() : void {
 		case 6:
 			// show all matching plugins
 			if (read_config_option('github_allow_unsafe') == '') {
-				$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' pa.tag_name != "develop"';
+				$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . ' pa.tag_name != "develop"';
 			} else {
 				if (grv('type') == '1') {
-					$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' pa.tag_name != "develop"';
+					$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . ' pa.tag_name != "develop"';
 				} elseif (grv('type') == '2') {
-					$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' pa.tag_name = "develop"';
+					$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . ' pa.tag_name = "develop"';
 				} elseif (grv('type') == '3') {
-					$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . '(pi.last_updated != "0000-00-00" AND  pi.last_updated < pa.published_at)';
+					$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . '(pi.last_updated != "0000-00-00" AND  pi.last_updated < pa.published_at)';
 				}
 			}
 
 			break;
 		case 8:
-			$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' (pi.status IN(0,1,2,4,7) OR pi.status IS NULL)';
+			$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . ' (pi.status IN(0,1,2,4,7) OR pi.status IS NULL)';
 
 			break;
 		case 5:
-			$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' pi.status IN(1,4)';
+			$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . ' pi.status IN(1,4)';
 
 			break;
 		case 0:
-			$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' (pi.status NOT IN(1,4) OR pi.status IS NULL)';
+			$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . ' (pi.status NOT IN(1,4) OR pi.status IS NULL)';
 
 			break;
 		case 7:
-			$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' pi.status = 7';
+			$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . ' pi.status = 7';
 
 			break;
 		case -99:
 			break;
 		default:
-			$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' pi.status = ' . grv('state');
+			$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . ' pi.status = ' . grv('state');
 
 			break;
 	}
@@ -1891,10 +1887,11 @@ function format_archive_plugin_row(array $plugin, string $table) : string {
 }
 
 function plugin_required_for_others(array $plugin, string $table) : mixed {
-	$required_for_others = db_fetch_cell("SELECT GROUP_CONCAT(plugin)
+	$required_for_others = db_fetch_cell_prepared("SELECT GROUP_CONCAT(plugin)
 		FROM $table
-		WHERE requires LIKE '%" . $plugin['plugin'] . "%'
-		AND status IN (1,4,7)");
+		WHERE requires LIKE ?
+		AND status IN (1,4,7)",
+		['%' . $plugin['plugin'] . '%']);
 
 	if ($required_for_others) {
 		$parts = explode(',', $required_for_others);
@@ -1938,6 +1935,8 @@ function plugin_display_compat(string $compat) : string {
 }
 
 function plugin_get_install_links(array $plugin, string $table) : string {
+	global $config;
+
 	$path = CACTI_PATH_PLUGINS . '/' . $plugin['plugin'];
 
 	$link = '';

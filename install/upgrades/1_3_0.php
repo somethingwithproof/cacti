@@ -41,6 +41,8 @@ function upgrade_to_1_3_0() : void {
 		KEY page (page)
 	) ENGINE=InnoDB ROW_FORMAT=Dynamic COMMENT='Stores user defined and published filter layouts'");
 
+	upgrade_rate_limiter_state_table();
+
 	db_install_change_column('version', ['name' => 'cacti', 'type' => 'char(30)', 'NULL' => false, 'default' => '']);
 
 	db_install_add_column('user_auth', ['name' => 'tfa_enabled', 'type' => 'char(3)', 'NULL' => false, 'default' => '']);
@@ -62,6 +64,11 @@ function upgrade_to_1_3_0() : void {
 	db_install_add_column('host', ['name' => 'status_options_date', 'type' => 'timestamp', 'NULL' => false, 'default' => '0000-00-00', 'after' => 'status_rec_date']);
 	db_install_add_column('host', ['name' => 'snmp_retries', 'type' => 'tinyint(3) unsigned', 'NULL' => false, 'default' => '3', 'after' => 'snmp_timeout']);
 	db_install_add_column('host', ['name' => 'current_errors', 'type' => 'int(10)', 'unsigned' => true, 'default' => '0', 'after' => 'polling_time']);
+
+	// how a Device's Stream data combines with its own availability check, and whether, as of when, that data arrives
+	db_install_add_column('host', ['name' => 'stream_availability', 'type' => 'tinyint(3)', 'unsigned' => true, 'NULL' => false, 'default' => '0', 'after' => 'availability_method']);
+	db_install_add_column('host', ['name' => 'stream_state', 'type' => 'tinyint(3)', 'unsigned' => true, 'NULL' => false, 'default' => '0', 'after' => 'stream_availability']);
+	db_install_add_column('host', ['name' => 'stream_state_time', 'type' => 'int(10)', 'unsigned' => true, 'NULL' => false, 'default' => '0', 'after' => 'stream_state']);
 
 	db_install_add_key('host', 'INDEX', 'current_errors', ['current_errors']);
 
@@ -123,7 +130,15 @@ function upgrade_to_1_3_0() : void {
 	db_install_add_key('sessions', 'INDEX', 'user_id', ['user_id']);
 	db_install_add_key('sessions', 'INDEX', 'access', ['access']);
 
+	upgrade_rrdcheck_user_log_keys();
+
+	// automation_ips is a MEMORY table, where a HASH index on these mostly
+	// equal values degrades to a scan; BTREE keeps each worker claim O(log n)
+	db_install_add_key('automation_ips', 'INDEX', 'network_status_pid', ['network_id', 'status', 'pid'], 'BTREE');
+
 	upgrade_boost_process_table();
+
+	upgrade_processes_table();
 
 	// poller_output_boost_local_data_ids is a MEMORY table; its indexes default
 	// to HASH unless USING BTREE is specified. Range/ORDER BY access against
@@ -465,6 +480,14 @@ function upgrade_to_1_3_0() : void {
 	// remove legacy files from old cacti releases
 	prune_deprecated_files();
 
+	upgrade_retired_themes_1_3_0();
+
+	upgrade_input_data_1_3_0();
+
+	// the database connection of each registered process, so a process killed for running too
+	// long does not leave its statement running on the server
+	db_install_add_column('processes', ['name' => 'connection_id', 'type' => 'bigint(20)', 'unsigned' => true, 'NULL' => false, 'default' => '0', 'after' => 'timeout']);
+
 	$data               = [];
 	$data['columns'][]  = ['name' => 'id', 'unsigned' => true, 'type' => 'int(10)', 'NULL' => false, 'auto_increment' => true];
 	$data['columns'][]  = ['name' => 'name', 'type' => 'varchar(32)', 'NULL' => false, 'default' => ''];
@@ -763,6 +786,116 @@ function upgrade_boost_process_table() : void {
 	db_install_execute('DELETE FROM poller_output_boost_processes WHERE run_id = ?', ['']);
 
 	db_install_add_key('poller_output_boost_processes', 'UNIQUE', 'run_child', ['run_id', 'child_id']);
+}
+
+/**
+ * Gives rrdcheck and user_log an auto_increment primary key.
+ *
+ * rrdcheck had no key at all. user_log was keyed on (username, user_id, time),
+ * so a second event for one user inside the same second collided and its
+ * INSERT IGNORE stored nothing. That key stays as a plain index.
+ *
+ * Adding the key rebuilds the table, which took minutes and gigabytes on a
+ * large user_log or a never pruned rrdcheck. Instead, an empty copy of each
+ * table gets the key, the two are swapped in one RENAME, and the old table is
+ * kept as log_retention_old_table(). The rows inside the retention window are
+ * then copied back in the background by install/log_retention_copy.php, and
+ * poller_maintenance.php starts that copy again until it is done.
+ */
+function upgrade_rrdcheck_user_log_keys() : void {
+	include_once(CACTI_PATH_LIBRARY . '/log_retention.php');
+
+	// An auto_increment column has to be added together with the key over it.
+	$changes = [
+		'rrdcheck' => 'ADD COLUMN `id` bigint(20) unsigned NOT NULL auto_increment FIRST, ADD PRIMARY KEY (`id`)',
+		'user_log' => 'DROP PRIMARY KEY, ADD COLUMN `id` bigint(20) unsigned NOT NULL auto_increment FIRST, ADD PRIMARY KEY (`id`)',
+	];
+
+	$deferred = false;
+
+	foreach ($changes as $table => $change) {
+		if (!db_table_exists($table, false) || db_column_exists($table, 'id', false)) {
+			continue;
+		}
+
+		// Nothing writes to the copy, so one left by an interrupted upgrade is empty.
+		$new = $table . '_new';
+
+		db_install_execute('DROP TABLE IF EXISTS `' . $new . '`');
+
+		if (db_install_execute('CREATE TABLE `' . $new . '` LIKE `' . $table . '`') != DB_STATUS_SUCCESS) {
+			continue;
+		}
+
+		if (db_install_execute('ALTER TABLE `' . $new . '` ' . $change) != DB_STATUS_SUCCESS) {
+			continue;
+		}
+
+		if (db_install_execute('RENAME TABLE `' . $table . '` TO `' . log_retention_old_table($table) . '`, `' . $new . '` TO `' . $table . '`') == DB_STATUS_SUCCESS) {
+			$deferred = true;
+		}
+	}
+
+	db_install_add_key('rrdcheck', 'INDEX', 'local_data_id', ['local_data_id']);
+	db_install_add_key('user_log', 'INDEX', 'username_user_id_time', ['username', 'user_id', 'time']);
+
+	// The retention purge and the copy back select by date.
+	db_install_add_key('rrdcheck', 'INDEX', 'test_date', ['test_date']);
+	db_install_add_key('user_log', 'INDEX', 'time', ['time']);
+
+	if ($deferred) {
+		cacti_log('NOTE: ' . log_retention_notice(), true, 'INSTALL');
+
+		log_retention_launch_copy();
+	}
+}
+
+/**
+ * Let only one process register a task, and replicate the registry on a
+ * database cluster.
+ *
+ * The processes table shipped as a MEMORY table keyed on the pid, so two
+ * processes could both register one task, and each node of a cluster kept its
+ * own copy.  The unique key cannot be added while two rows describe one task,
+ * so the older of each pair is removed first.
+ */
+function upgrade_processes_table() : void {
+	if (!db_table_exists('processes')) {
+		return;
+	}
+
+	db_install_execute('DELETE older
+		FROM processes AS older
+		INNER JOIN processes AS newer
+			ON older.tasktype = newer.tasktype
+			AND older.taskname = newer.taskname
+			AND older.taskid = newer.taskid
+			AND older.id < newer.id');
+
+	$engine = db_fetch_cell("SELECT ENGINE
+		FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = SCHEMA()
+		AND TABLE_NAME = 'processes'");
+
+	if (strcasecmp((string) $engine, 'InnoDB') != 0) {
+		db_install_execute('ALTER TABLE processes ENGINE=InnoDB ROW_FORMAT=Dynamic');
+	}
+
+	// pushout task types carry their host and template filters, e.g. pushout:hi:1,ht:2,dt:3
+	$width = db_fetch_cell("SELECT CHARACTER_MAXIMUM_LENGTH
+		FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA = SCHEMA()
+		AND TABLE_NAME = 'processes'
+		AND COLUMN_NAME = 'tasktype'");
+
+	if ((int) $width < 64) {
+		db_install_execute("ALTER TABLE processes MODIFY tasktype varchar(64) NOT NULL default ''");
+	}
+
+	db_install_add_key('processes', 'UNIQUE', 'task', ['tasktype', 'taskname', 'taskid']);
+
+	// a pid only identifies a process on the host that registered it
+	db_install_add_column('processes', ['name' => 'hostname', 'type' => 'varchar(100)', 'NULL' => false, 'default' => '', 'after' => 'last_update']);
 }
 
 function upgrade_reports() : void {
@@ -1200,6 +1333,22 @@ function ldap_convert_1_3_0() : void {
 	}
 }
 
+/**
+ * Creates the table that holds rate limiter state, such as the sign-in
+ * throttling counters. The definition matches cacti.sql.
+ *
+ * @return void
+ */
+function upgrade_rate_limiter_state_table() : void {
+	db_install_execute("CREATE TABLE IF NOT EXISTS rate_limiter_state (
+		limiter_key char(64) NOT NULL,
+		state varchar(2048) NOT NULL default '',
+		expires_at int(10) unsigned NOT NULL default '0',
+		PRIMARY KEY (limiter_key),
+		KEY expires_at (expires_at)
+	) ENGINE=InnoDB ROW_FORMAT=Dynamic COMMENT='Rate Limiter State Shared by Web Nodes'");
+}
+
 function upgrade_dsstats() : void {
 	$columns = [
 		'p95n',
@@ -1285,4 +1434,45 @@ function upgrade_dsstats() : void {
 	}
 
 	db_install_execute('ALTER TABLE data_source_stats_hourly_cache ENGINE=InnoDB ROW_FORMAT=Dynamic');
+}
+
+/**
+ * Moves anyone using a theme removed in 1.3.0 onto the shipped default.
+ *
+ * get_selected_theme() would otherwise fall back to the first theme
+ * directory in alphabetical order, which is an accident rather than a choice.
+ */
+function upgrade_retired_themes_1_3_0() : void {
+	$retired = ['carrot', 'hollyberry'];
+	$params  = array_merge(['modern', 'selected_theme'], $retired);
+
+	db_install_execute('UPDATE settings SET value = ? WHERE name = ? AND value IN (?, ?)', $params);
+	db_install_execute('UPDATE settings_user SET value = ? WHERE name = ? AND value IN (?, ?)', $params);
+}
+
+/**
+ * Removes input data that no data source can use.  cacti.sql shipped SNMP
+ * input data for data templates it did not include, and a data template
+ * created later with one of those ids inherited it; Export Templates then
+ * wrote references to fields the export did not define.  A row is kept only
+ * when its data template exists and its field belongs to that template's own
+ * data input method.  Databases without the tables, such as partial test
+ * schemas, are left alone.
+ */
+function upgrade_input_data_1_3_0() : void {
+	foreach (['data_input_data', 'data_input_fields', 'data_template_data'] as $table) {
+		if (!db_table_exists($table)) {
+			return;
+		}
+	}
+
+	db_install_execute('DELETE FROM data_input_data
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM data_template_data AS dtd
+			INNER JOIN data_input_fields AS dif
+			ON dif.data_input_id = dtd.data_input_id
+			WHERE dtd.id = data_input_data.data_template_data_id
+			AND dif.id = data_input_data.data_input_field_id
+		)');
 }

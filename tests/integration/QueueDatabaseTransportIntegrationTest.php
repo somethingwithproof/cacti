@@ -34,6 +34,13 @@ if (!function_exists('cacti_count')) {
 	}
 }
 
+if (!function_exists('cacti_object_hash')) {
+	// lib/database.php keys its connection tracking on this lib/functions.php helper.
+	function cacti_object_hash(mixed $object) : string|false {
+		return is_object($object) ? sprintf('%016x0000000000000000', spl_object_id($object)) : false;
+	}
+}
+
 if (!function_exists('cacti_log')) {
 	function cacti_log(string $message, bool $output = false, string $facility = '', int|null $level = null) : void {
 	}

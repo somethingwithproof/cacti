@@ -66,12 +66,28 @@ def prepare_config(config, output, changed):
     tree.write(output, encoding='utf-8', xml_declaration=True)
 
 
+def validate_package_contract(request, path, root):
+    contract = request.get('contract') or {}
+    if not path.name.startswith('package-archive-') and contract.get('name') != 'package-archive':
+        return
+    producers = {'tests/fixtures/Core/PackageArchive.php', 'tests/Helpers/RequestCoverage.php'}
+    if (contract.get('name') != 'package-archive' or contract.get('complete') is not True
+            or type(contract.get('assertions')) is not int or contract['assertions'] != 2):
+        raise ValueError('Package archive coverage requires both completed scenarios')
+    if set(contract.get('producers', [])) != producers or set(contract.get('hashes', {})) != producers:
+        raise ValueError('Package archive coverage is missing producer evidence')
+    for name in producers:
+        if hashlib.sha256((root / name).read_bytes()).hexdigest() != contract['hashes'][name]:
+            raise ValueError(f'Package archive producer does not match {name}')
+
+
 def measure(changed, report, root, request_reports=None):
-    # Deletion-only changes leave no source filter, so PHPUnit writes no report.
-    if not changed and not Path(report).exists():
+    if not changed and request_reports is None:
         return {'covered': 0, 'executable': 0, 'percent': None, 'files': {}}
     evidence = {}
-    for file in ET.parse(report).iter('file'):
+    # With no changed production file the coverage scope is empty and PHPUnit
+    # writes no clover report; the request reports are still validated below.
+    for file in ET.parse(report).iter('file') if changed else ():
         try:
             name = str(Path(file.attrib['name']).resolve().relative_to(root.resolve()))
         except ValueError:
@@ -87,6 +103,19 @@ def measure(changed, report, root, request_reports=None):
             raise ValueError('Request coverage directory contains no reports')
         for path in reports:
             request = json.loads(path.read_text())
+            if 'normalization' in request:
+                normalization = request['normalization']
+                if not isinstance(normalization, dict):
+                    raise ValueError('Invalid request coverage normalization evidence')
+                for key, name in [('normalizer_sha256', 'tests/tools/normalize_request_coverage.php'),
+                                  ('composer_lock_sha256', 'composer.lock')]:
+                    if normalization.get(key) != hashlib.sha256((root / name).read_bytes()).hexdigest():
+                        raise ValueError(f'Request coverage normalizer does not match {name}')
+                raw_hash = normalization.get('input_sha256')
+                if not isinstance(raw_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', raw_hash):
+                    raise ValueError('Normalized coverage is missing its raw evidence hash')
+
+            validate_package_contract(request, path, root)
             for file, lines in (request['coverage'] or {}).items():
                 name = str(Path(file).relative_to(request['root']))
                 if name not in changed:

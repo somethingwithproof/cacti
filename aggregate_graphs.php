@@ -251,7 +251,7 @@ function form_save() : void {
 					$item_new['aggregate_graph_id']      = $aggregate_graph_id;
 					$item_new['graph_templates_item_id'] = $item_id;
 
-					$item_new['color_template'] = isset($data['color_template']) ? $data['color_template'] : 0;
+					$item_new['color_template'] = $data['color_template'] ?? 0;
 					$item_new['item_skip']      = isset($data['item_skip']) ? 'on' : '';
 					$item_new['item_total']     = isset($data['item_total']) ? 'on' : '';
 					$item_new['sequence']       = $sequence;
@@ -353,20 +353,20 @@ function form_save() : void {
 			$save['local_graph_template_item_id'] = gfrv('local_graph_template_item_id');
 			$save['local_graph_id']               = gfrv('local_graph_id');
 			$save['task_item_id']                 = form_input_validate(gfrv('task_item_id'), 'task_item_id', '', true, 3);
-			$save['color_id']                     = form_input_validate((isset($item['color_id']) ? $item['color_id'] : gfrv('color_id')), 'color_id', '', true, 3);
+			$save['color_id']                     = form_input_validate(($item['color_id'] ?? gfrv('color_id')), 'color_id', '', true, 3);
 
 			// if alpha is disabled, use invisible_alpha instead
 			if (!isrv('alpha')) {
 				srv('alpha', gnrv('invisible_alpha'));
 			}
 
-			$save['alpha']                        = form_input_validate((isset($item['alpha']) ? $item['alpha'] : gnrv('alpha')), 'alpha', '', true, 3);
-			$save['graph_type_id']                = form_input_validate((isset($item['graph_type_id']) ? $item['graph_type_id'] : gfrv('graph_type_id')), 'graph_type_id', '', true, 3);
+			$save['alpha']                        = form_input_validate(($item['alpha'] ?? gnrv('alpha')), 'alpha', '', true, 3);
+			$save['graph_type_id']                = form_input_validate(($item['graph_type_id'] ?? gfrv('graph_type_id')), 'graph_type_id', '', true, 3);
 			$save['cdef_id']                      = form_input_validate(gfrv('cdef_id'), 'cdef_id', '', true, 3);
-			$save['consolidation_function_id']    = form_input_validate((isset($item['consolidation_function_id']) ? $item['consolidation_function_id'] : gfrv('consolidation_function_id')), 'consolidation_function_id', '', true, 3);
-			$save['text_format']                  = form_input_validate((isset($item['text_format']) ? $item['text_format'] : gnrv('text_format')), 'text_format', '', true, 3);
+			$save['consolidation_function_id']    = form_input_validate(($item['consolidation_function_id'] ?? gfrv('consolidation_function_id')), 'consolidation_function_id', '', true, 3);
+			$save['text_format']                  = form_input_validate(($item['text_format'] ?? gnrv('text_format')), 'text_format', '', true, 3);
 			$save['value']                        = form_input_validate(gnrv('value'), 'value', '', true, 3);
-			$save['hard_return']                  = form_input_validate(((isset($item['hard_return']) ? $item['hard_return'] : (isrv('hard_return') ? gnrv('hard_return') : ''))), 'hard_return', '', true, 3);
+			$save['hard_return']                  = form_input_validate((($item['hard_return'] ?? (isrv('hard_return') ? gnrv('hard_return') : ''))), 'hard_return', '', true, 3);
 			$save['gprint_id']                    = form_input_validate(gfrv('gprint_id'), 'gprint_id', '', true, 3);
 			$save['sequence']                     = gfrv('sequence');
 
@@ -438,7 +438,7 @@ function form_save_aggregate() : mixed {
 
 		$sql_where = 'graph_templates_item_id = ' . gfrv('graph_template_item_id') . ' AND ';
 
-		if ($save_to == 'aggregate_graph_templates_item') {
+		if ($save_to === 'aggregate_graph_templates_item') {
 			$sql_where .= 'aggregate_template_id=' . gfrv('aggregate_template_id');
 		} else {
 			$sql_where .= 'aggregate_graph_id=' . gfrv('aggregate_graph_id');
@@ -453,11 +453,11 @@ function form_save_aggregate() : mixed {
 		}
 
 		// update existing graphs with the changes to this item
-		if ($save_to == 'aggregate_graphs_graph_item') {
+		if ($save_to === 'aggregate_graphs_graph_item') {
 			if (!push_out_aggregates(0, gfrv('local_graph_id'))) {
 				raise_message(2);
 			}
-		} elseif ($save_to == 'aggregate_graph_templates_item') {
+		} elseif ($save_to === 'aggregate_graph_templates_item') {
 			if (!push_out_aggregates(gfrv('aggregate_template_id'))) {
 				raise_message(2);
 			}
@@ -721,6 +721,8 @@ function form_actions() : void {
 
 	// if we are to save this form, instead of display it
 	if (isrv('selected_items')) {
+		csrf_require_post();
+
 		$selected_items = sanitize_unserialize_selected_items(gnrv('selected_items'));
 
 		if ($selected_items != false) {
@@ -837,7 +839,7 @@ function form_actions() : void {
 						<p>' . __('In order to migrate the Aggregate Graphs below to a Template based Aggregate, they must only be using one Graph Template.') . "</p>
 						<div class='itemlist'><ul>$ilist</ul></div>";
 
-					raise_message('nonmatch_templates', $message, MESSAGE_LEVEL_ERROR);
+					raise_message_html('nonmatch_templates', $message, MESSAGE_LEVEL_ERROR);
 					header('Location: aggregate_graphs.php');
 
 					exit;
@@ -848,7 +850,7 @@ function form_actions() : void {
 						<p>' . __('In order to migrate the Aggregate Graphs below use an Aggregate Template, one must already exist.') . "</p>
 						<div class='itemlist'><ul>$ilist</ul></div>";
 
-					raise_message('nonmatch_templates', $message, MESSAGE_LEVEL_ERROR);
+					raise_message_html('nonmatch_templates', $message, MESSAGE_LEVEL_ERROR);
 					header('Location: aggregate_graphs.php');
 
 					exit;
@@ -874,7 +876,7 @@ function form_actions() : void {
 							<p>' . __esc('In order to migrate the Aggregate Graphs below to a Template based Aggregate, first create an Aggregate Template for the Graph Template \'%s\'.', $name) . "</p>
 							<div class='itemlist'><ul>$ilist</ul></div>";
 
-						raise_message('nonmatch_templates', $message, MESSAGE_LEVEL_ERROR);
+						raise_message_html('nonmatch_templates', $message, MESSAGE_LEVEL_ERROR);
 						header('Location: aggregate_graphs.php');
 
 						exit;
@@ -892,7 +894,7 @@ function form_actions() : void {
 				} else {
 					$message = '<p>' . __('You currently have no reports defined.') . '</p>';
 
-					raise_message('nonmatch_templates', $message, MESSAGE_LEVEL_ERROR);
+					raise_message_html('nonmatch_templates', $message, MESSAGE_LEVEL_ERROR);
 					header('Location: aggregate_graphs.php');
 
 					exit;
@@ -1046,6 +1048,7 @@ function graph_edit() : bool {
 	$use_graph_template = false;
 	$aginfo             = [];
 	$graphs             = [];
+	$preview_title      = '';
 
 	if (!ierv('id')) {
 		$graphs = db_fetch_row_prepared('SELECT *
@@ -1061,11 +1064,12 @@ function graph_edit() : bool {
 				[$graphs['local_graph_id']]
 			);
 
-			if ($aginfo['title_format'] == '') {
+			if (is_array($aginfo) && $aginfo['title_format'] == '') {
 				$aginfo['title_format'] = get_graph_title($graphs['local_graph_id']);
 			}
 
-			$header_label = __esc('[edit: %s]', get_graph_title(grv('id')));
+			$preview_title = get_graph_title(grv('id'));
+			$header_label  = __esc('[edit: %s]', $preview_title);
 		} else {
 			$header_label = __('Aggregate Graph does not Exist');
 		}
@@ -1181,11 +1185,14 @@ function graph_edit() : bool {
 			return false;
 		}
 
+		$preview_image_url = CACTI_PATH_URL . 'graph_image.php?action=edit&disable_cache=1&local_graph_id=' . gfrv('id') .
+			'&rra_id=' . read_user_setting('default_rra_id') . '&random=' . hrtime(true);
+
 		html_start_box(__('Aggregate Preview %s', $header_label), '100%', false, 3, 'center', '');
 		?>
 		<tr>
 			<td id='imagewindow' class='center'>
-				<img src='<?php print htmle(CACTI_PATH_URL . 'graph_image.php?action=edit&disable_cache=1&local_graph_id=' . gfrv('id') . '&rra_id=' . read_user_setting('default_rra_id') . '&random=' . mt_rand()); ?>' alt=''>
+				<img src='<?php print html_escape_attr($preview_image_url); ?>' alt='<?php print html_escape_attr($preview_title); ?>'>
 				<script type='text/javascript'>
 					$(function() {
 						$('#agg_preview').show();
@@ -1195,7 +1202,8 @@ function graph_edit() : bool {
 		</tr>
 		<?php
 		if (isset($_SESSION['graph_debug_mode']) && isrv('id')) {
-			$graph_data_array['output_flag']  = RRDTOOL_OUTPUT_STDERR;
+			// RRDtool's error text repeats graph item text, so it is returned and escaped, not printed
+			$graph_data_array['output_flag']  = RRDTOOL_OUTPUT_RETURN_STDERR;
 			$graph_data_array['print_source'] = 1;
 
 			$null_param = [];
@@ -1206,7 +1214,7 @@ function graph_edit() : bool {
 						<span class='textInfo'><?php print __('RRDtool Command:'); ?></span><br>
 						<pre class='monoSpace tableRow left'><?php print htmle(@rrdtool_function_graph(grv('id'), 1, $graph_data_array, '', $null_param, $_SESSION[SESS_USER_ID])); ?></pre>
 						<span class='textInfo'><?php print __('RRDtool Says:'); ?></span><br><?php unset($graph_data_array['print_source']); ?>
-						<pre class='monoSpace tableRow left'><?php print(POLLER_ID == 1 ? htmle(@rrdtool_function_graph(grv('id'), 1, $graph_data_array, '', $null_param, $_SESSION[SESS_USER_ID])) : __esc('Not Checked')); ?></pre>
+						<pre class='monoSpace tableRow left'><?php print(POLLER_ID == 1 ? htmle((string) @rrdtool_function_graph(grv('id'), 1, $graph_data_array, '', $null_param, $_SESSION[SESS_USER_ID])) : __esc('Not Checked')); ?></pre>
 					</div>
 					<script type='text/javascript'>
 						$(function() {
@@ -1416,12 +1424,12 @@ function graph_edit() : bool {
 				function changeTotalsType() {
 					if ($('#total_type').val() == '<?php print AGGREGATE_TOTAL_TYPE_SIMILAR; ?>') {
 						if ($('#total_prefix').val() == '' && $('#id').val() == 0) {
-							$('#total_prefix').attr('value', '<?php print __('Total'); ?>');
+							$('#total_prefix').attr('value', <?php print json_encode(__('Total')); ?>);
 						}
 					} else if ($('#total_type').val() == '<?php print AGGREGATE_TOTAL_TYPE_ALL; ?>') {
 						if ($('#total_prefix').val() == '' && $('#id').val() == 0) {
 							if ($('#total_prefix').val() == '') {
-								$('#total_prefix').attr('value', '<?php print __('All Items'); ?>');
+								$('#total_prefix').attr('value', <?php print json_encode(__('All Items')); ?>);
 							}
 						}
 					}
@@ -1489,12 +1497,12 @@ function graph_edit() : bool {
 			});
 
 			$('#toggle_items').click(function() {
-				if ($('#toggle_items').is(":contains('<?php print __('Show'); ?>')")) {
+				if ($('#toggle_items').text().indexOf(<?php print json_encode(__('Show')); ?>) !== -1) {
 					$('#local_graph_template_graph_id').next('table').css('display', '');
-					$('#toggle_items').text('<?php print __('Hide Item Details'); ?>');
+					$('#toggle_items').text(<?php print json_encode(__('Hide Item Details')); ?>);
 				} else {
 					$('#local_graph_template_graph_id').next('table').css('display', 'none');
-					$('#toggle_items').text('<?php print __('Show Item Details'); ?>');
+					$('#toggle_items').text(<?php print json_encode(__('Show Item Details')); ?>);
 				}
 			});
 
@@ -1804,7 +1812,7 @@ function aggregate_items() : void {
 }
 
 function aggregate_make_sql_where(string $sql_where, array $items, string $field) : string {
-	if ($sql_where != '') {
+	if ($sql_where !== '') {
 		$sql_where .= ' AND (';
 	} else {
 		$sql_where  = 'WHERE (';
@@ -1817,7 +1825,7 @@ function aggregate_make_sql_where(string $sql_where, array $items, string $field
 		foreach ($items as $i) {
 			$i = trim($i);
 
-			while (substr($i, 0, 1) == '(') {
+			while (str_starts_with($i, '(')) {
 				$indentation++;
 				$termcount = 0;
 				$sql_where .= '(';
@@ -1845,7 +1853,7 @@ function aggregate_make_sql_where(string $sql_where, array $items, string $field
 			}
 
 			if ($end != '') {
-				while (substr($end, 0, 1) == ')') {
+				while (str_starts_with($end, ')')) {
 					$indentation--;
 					$termcount = 0;
 					$sql_where .= ')';
@@ -2002,7 +2010,7 @@ function aggregate_graph() : void {
 
 	// form the 'where' clause for our main sql query
 	if (grv('filter') != '') {
-		$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . '(gtg.title_cache LIKE ? OR ag.title_format LIKE ?';
+		$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . '(gtg.title_cache LIKE ? OR ag.title_format LIKE ?';
 
 		$sql_params[] = '%' . grv('filter') . '%';
 		$sql_params[] = '%' . grv('filter') . '%';
@@ -2016,9 +2024,9 @@ function aggregate_graph() : void {
 	}
 
 	if (grv('template_id') == '0') {
-		$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . '(ag.aggregate_template_id = 0 OR ag.aggregate_template_id IS NULL)';
+		$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . '(ag.aggregate_template_id = 0 OR ag.aggregate_template_id IS NULL)';
 	} elseif (grv('template_id') > 0) {
-		$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . 'ag.aggregate_template_id= ?';
+		$sql_where .= ($sql_where !== '' ? ' AND ' : 'WHERE ') . 'ag.aggregate_template_id= ?';
 		$sql_params[] = grv('template_id');
 	}
 

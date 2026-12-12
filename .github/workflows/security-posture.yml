@@ -39,7 +39,7 @@ jobs:
           persist-credentials: false
 
       - name: TruffleHog scan
-        uses: trufflesecurity/trufflehog@e76dff8a7e57d6df0c60ad8cbf5d5cba505a8fc9 # v3.99.2
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
           extra_args: --only-verified
 
@@ -70,10 +70,11 @@ jobs:
 
       - name: Upload Semgrep SARIF
         # Fork PRs get a read-only GITHUB_TOKEN without security-events: write, so
-        # the upload fails with "Resource not accessible by integration". Skip it
-        # there; the SARIF is still kept as an artifact below.
-        if: always() && github.event.pull_request.head.repo.fork == false
-        uses: github/codeql-action/upload-sarif@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        # the upload fails with "Resource not accessible by integration". Push and
+        # schedule runs have no pull_request payload, so != true runs them while
+        # still skipping fork PRs; the SARIF is kept as an artifact below.
+        if: always() && github.event.pull_request.head.repo.fork != true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: semgrep.sarif
           category: semgrep
@@ -182,8 +183,11 @@ jobs:
       - name: Enforce workflow policy
         run: |
           set -euo pipefail
+          python3 tests/tools/test_ci_maintenance_tools.py
           python3 tests/tools/test_security_review_paths.py
           python3 .github/scripts/check-workflow-policy.py
+          python3 tests/tools/test_collect_security_review.py
+          python3 tests/tools/test_privileged_checkout_policy.py
 
   dependency-review:
     name: Dependency review
@@ -199,7 +203,7 @@ jobs:
           persist-credentials: false
 
       - name: Block newly introduced vulnerable runtime dependencies
-        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
           fail-on-scopes: runtime

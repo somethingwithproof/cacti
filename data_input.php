@@ -101,6 +101,14 @@ function form_save() : void {
 		$save['input_string'] = CactiValidator::validateInput(gnrv('input_string'), 'input_string', [], 3);
 		$save['type_id']      = CactiValidator::validateInput(gnrv('type_id'), 'type_id', [new Assert\Regex('/^[0-9]+$/')], 3);
 
+		// Reject shell metacharacters outside of <placeholder> markers
+		if (!is_error_message() && !cacti_input_string_is_safe($save['input_string'])) {
+			raise_message('validation_error', __('Input string contains dangerous shell characters'), MESSAGE_LEVEL_ERROR);
+			header('Location: data_input.php?action=edit&id=' . (empty($save['id']) ? '' : $save['id']));
+
+			exit;
+		}
+
 		if (!is_error_message()) {
 			$data_input_id = sql_save($save, 'data_input');
 
@@ -182,13 +190,13 @@ function data_input_save_message(int $data_input_id, string $type = 'input') : v
 	if ($counts['templates'] == 0 && $counts['data_sources'] == 0) {
 		raise_message(1);
 	} elseif ($counts['templates'] > 0 && $counts['data_sources'] == 0) {
-		if ($type == 'input') {
+		if ($type === 'input') {
 			raise_message('input_save_wo_ds');
 		} else {
 			raise_message('input_field_save_wo_ds');
 		}
 	} else {
-		if ($type == 'input') {
+		if ($type === 'input') {
 			raise_message('input_save_w_ds');
 		} else {
 			raise_message('input_field_save_w_ds');
@@ -205,6 +213,8 @@ function form_actions() : void {
 
 	// if we are to save this form, instead of display it
 	if (isrv('selected_items')) {
+		csrf_require_post();
+
 		$selected_items = sanitize_unserialize_selected_items(gnrv('selected_items'));
 
 		if ($selected_items != false) {
@@ -321,8 +331,8 @@ function field_remove_confirm() : void {
 
 			var data = {
 				__csrf_magic: csrfMagicToken,
-				data_input_id: <?php print grv('data_input_id'); ?>,
-				id: <?php print grv('id'); ?>
+				data_input_id: <?php print gfrv('data_input_id'); ?>,
+				id: <?php print gfrv('id'); ?>
 			}
 
 			postUrl(options, data);
@@ -330,7 +340,7 @@ function field_remove_confirm() : void {
 	});
 
 	function removeDataInputFieldFinalize(data) {
-		loadUrl({url:'data_input.php?action=edit&id=<?php print grv('data_input_id'); ?>'})
+		loadUrl({url:'data_input.php?action=edit&id=<?php print gfrv('data_input_id'); ?>'})
 	}
 
 	</script>
@@ -359,7 +369,7 @@ function field_remove() : void {
 		$j = 0;
 
 		for ($i = 0; ($i < cacti_count($matches[1])); $i++) {
-			if (in_array($matches[1][$i], $registered_cacti_names, true) == false) {
+			if (in_array($matches[1][$i], $registered_cacti_names, true) === false) {
 				$j++;
 				db_execute_prepared("UPDATE data_input_fields SET sequence = ? WHERE data_input_id = ? AND input_output = 'in' AND data_name = ?", [$j, $field['data_input_id'], $matches[1][$i]]);
 			}
@@ -411,7 +421,7 @@ function field_edit() : void {
 	// obtain a list of available fields for this given field type (input/output)
 	if ($current_field_type == 'in' && (preg_match_all('/<([_a-zA-Z0-9]+)>/', $input_string, $matches))) {
 		for ($i = 0; ($i < cacti_count($matches[1])); $i++) {
-			if (in_array($matches[1][$i], $registered_cacti_names, true) == false) {
+			if (in_array($matches[1][$i], $registered_cacti_names, true) === false) {
 				$current_field_name                     = $matches[1][$i];
 				$array_field_names[$current_field_name] = $current_field_name;
 
@@ -602,7 +612,7 @@ function data_input_edit() : void {
 		$output_disabled  = false;
 		$save_alt_message = false;
 
-		if (!cacti_sizeof($counts)) {
+		if (!is_array($counts) || !cacti_sizeof($counts)) {
 			$output_disabled  = false;
 			$save_alt_message = false;
 		} elseif ($counts['data_sources'] > 0) {
@@ -713,7 +723,7 @@ function data_input_edit() : void {
 					applySkin();
 
 					$('#cdialog').dialog({
-						title: '<?php print __('Delete Data Input Field'); ?>',
+						title: <?php print json_encode(__('Delete Data Input Field')); ?>,
 						close: function () { $('.delete').blur(); $('.selectable').removeClass('selected'); },
 						modal: false,
 						minHeight: 80,

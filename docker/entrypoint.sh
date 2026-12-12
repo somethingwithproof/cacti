@@ -10,11 +10,22 @@ INI
 for dir in /var/www/html/cacti/cache \
            /var/www/html/cacti/rra \
            /var/www/html/cacti/log; do
-    [ -d "$dir" ] && chown -R www-data:www-data "$dir"
+    [[ -d "$dir" ]] && chown -R www-data:www-data "$dir"
 done
 
-if [ ! -f /var/www/html/cacti/include/config.php ]; then
-    cat > /var/www/html/cacti/include/config.php <<'PHPCONFIG'
+if [[ ! -f /var/www/html/cacti/include/config.php ]]; then
+    # Reject quotes/backslashes that would break the PHP string literals below
+    for _var in DB_NAME DB_HOST DB_USER DB_PASS DB_PORT; do
+        _val="${!_var:-}"
+        if [[ "$_val" =~ [\'\\] ]]; then
+            echo "ERROR: $_var contains unsafe characters (single quote or backslash)" >&2
+            exit 1
+        fi
+    done
+
+    config_tmp=$(mktemp /var/www/html/cacti/include/.config.php.XXXXXX)
+    trap 'rm -f "$config_tmp"' EXIT
+    cat > "$config_tmp" <<'PHPCONFIG'
 <?php
 /*
  +-------------------------------------------------------------------------+
@@ -42,16 +53,7 @@ if [ ! -f /var/www/html/cacti/include/config.php ]; then
 $database_type     = 'mysql';
 PHPCONFIG
 
-    # Reject quotes/backslashes that would break the PHP string literals below
-    for _var in DB_NAME DB_HOST DB_USER DB_PASS DB_PORT; do
-        _val="${!_var:-}"
-        if [[ "$_val" =~ [\'\\] ]]; then
-            echo "ERROR: $_var contains unsafe characters (single quote or backslash)" >&2
-            exit 1
-        fi
-    done
-
-    cat >> /var/www/html/cacti/include/config.php <<PHPCONFIG
+    cat >> "$config_tmp" <<PHPCONFIG
 \$database_default  = '${DB_NAME:-cacti}';
 \$database_hostname = '${DB_HOST:-localhost}';
 \$database_username = '${DB_USER:-cacti}';
@@ -59,7 +61,7 @@ PHPCONFIG
 \$database_port     = '${DB_PORT:-3306}';
 PHPCONFIG
 
-    cat >> /var/www/html/cacti/include/config.php <<'PHPCONFIG'
+    cat >> "$config_tmp" <<'PHPCONFIG'
 $database_retries  = 5;
 $database_ssl      = false;
 $database_persist  = false;
@@ -69,11 +71,25 @@ $url_path          = '/cacti/';
 $cacti_session_name = 'Cacti';
 PHPCONFIG
 
-    chown www-data:www-data /var/www/html/cacti/include/config.php
+    # The file holds the DB password; php-fpm and the poller only need to read it.
+    chown root:www-data "$config_tmp"
+    chmod 0640 "$config_tmp"
+    mv -nT "$config_tmp" /var/www/html/cacti/include/config.php
+    if [[ ! -f /var/www/html/cacti/include/config.php ]]; then
+        echo 'ERROR: could not publish a regular include/config.php' >&2
+        exit 1
+    fi
+    rm -f "$config_tmp"
+    trap - EXIT
+else
+    echo "NOTICE: include/config.php already exists; DB_* environment variables are ignored" >&2
 fi
 
+# cron runs with PATH=/usr/bin:/bin, which lacks the image's /usr/local/bin/php.
+# The job starts as root so the shell can open PID 1's stdout and stderr for
+# docker logs, then runuser drops to www-data before the poller starts.
 cat > /etc/cron.d/cacti-poller <<CRON
-*/5 * * * * www-data php /var/www/html/cacti/poller.php >> /proc/1/fd/1 2>> /proc/1/fd/2
+*/5 * * * * root /usr/sbin/runuser -u www-data -- /usr/local/bin/php /var/www/html/cacti/poller.php >> /proc/1/fd/1 2>> /proc/1/fd/2
 CRON
 
 chmod 0644 /etc/cron.d/cacti-poller

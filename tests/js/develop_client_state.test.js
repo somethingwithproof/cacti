@@ -85,7 +85,7 @@ test('realtime requests stop Pace for countdown, initial load and refresh', () =
 			is: () => false, width: () => 600, height: () => 400,
 		});
 		jquery.getJSON = url => { requested = url; return { done: () => ({ fail: () => {} }) }; };
-		const context = load('include/realtime.js', ['imageOptionsChanged'], {
+		const context = load('include/realtime.js', ['getRealtimeSize', 'imageOptionsChanged'], {
 			$: jquery, window: {}, Pace: { stop: () => { stops++; } },
 			count: 0, rtWidth: 0, rtHeight: 0, local_graph_id: null,
 		});
@@ -93,6 +93,7 @@ test('realtime requests stop Pace for countdown, initial load and refresh', () =
 		assert.equal(stops, 1);
 		assert.match(requested, new RegExp(`action=${action}&`));
 		assert.match(requested, /local_graph_id=42&/);
+		assert.match(requested, /&size=50(&|$)/);
 	}
 });
 
@@ -165,6 +166,9 @@ test('realtime shutdown restores snapshots populated by the layout click handler
 	const initial = '<img id="graph_42" alt="Traffic graph">';
 	let content = initial;
 	let filters = 0;
+	let closed = 0;
+	let labelRefreshes = 0;
+	const labels = [];
 	const link = {};
 	function jquery(selector) {
 		const chain = {
@@ -176,15 +180,19 @@ test('realtime shutdown restores snapshots populated by the layout click handler
 				}
 				return chain;
 			},
+			text: (value) => { labels.push(value); return chain; },
+			closest: () => chain,
 			trigger: () => chain, empty: () => chain, find: () => chain,
 			tooltip: () => chain, children: () => chain, on: () => chain,
 			zoom: () => chain, remove: () => chain, css: () => chain,
 		};
 		return chain;
 	}
-	const context = load('include/realtime.js', ['stopRealtime'], {
+	const context = load('include/realtime.js', ['stopRealtime', 'setRealtimeLabel'], {
 		$: jquery, realtimeArray: [], keepRealtime: [], timeOffset: 0,
-		realtimeClickOn: 'Start', realtimeClickOff: 'Stop', urlPath: '',
+		realtimeLabel: 'Realtime', realtimeStopLabel: 'Stop Realtime', urlPath: '',
+		closeGraphDrilldown: () => { closed++; },
+		labelVisibleGraphActions: () => { labelRefreshes++; },
 		setFilters: () => { filters++; }, tuneFilter: () => {}, realtimeGrapher: () => {}, shouldCaptureClick: () => true,
 	});
 	const layout = functionAt(source('include/layout.js'), source('include/layout.js').indexOf('function initializeGraphs('));
@@ -197,9 +205,13 @@ test('realtime shutdown restores snapshots populated by the layout click handler
 	click.call(link, { preventDefault: () => {}, stopPropagation: () => {} });
 	assert.equal(context.realtimeArray[42], true);
 	assert.equal(context.keepRealtime[42], initial);
+	assert.deepEqual(labels, ['Stop Realtime']);
+	assert.equal(closed, 1);
 	content = 'realtime frame';
 	context.stopRealtime();
 	assert.equal(content, initial);
 	assert.equal(context.realtimeArray[42], false);
+	assert.deepEqual(labels, ['Stop Realtime', 'Realtime']);
 	assert.equal(filters, 2);
+	assert.equal(labelRefreshes, 2);
 });

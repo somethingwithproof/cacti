@@ -16,32 +16,44 @@ run_probe() {
 	fi
 }
 
-run_probe tests/e2e/aggregate-item-overrides.sh '^(aggregate_(graphs|templates)\.php|lib/api_aggregate\.php|install/upgrades/1_3_0\.php|tests/e2e/aggregate-item-overrides)' 18273
-CACTI_AGGREGATE_TEST_BROWSER=1 run_probe tests/e2e/aggregate-automation.sh '^(automation_aggregates\.php|lib/(api_automation|automation|api_aggregate)\.php|install/upgrades/1_3_0\.php|tests/e2e/aggregate-automation)' 18274
-run_probe tests/e2e/accessibility-coverage.sh '^((about|aggregate_graphs|auth_changepassword|auth_resetpassword|automation_templates|color|data_queries|data_templates|graph_realtime|graph_xport|graphs_new|host|host_templates|index|package|permission_denied|plugins|tree|user_admin|user_group_admin|utilities)\.php|include/top_(general_|graph_)?header\.php|install/install\.php|lib/html(_form|_graph)?\.php|tests/e2e/accessibility)' 18275
-run_probe tests/e2e/queue/run.sh '^(lib/api_queue\.php|cli/queue_(admin|worker)\.php|include/global_settings\.php|install/upgrades/1_3_0\.php|tests/e2e/queue/)' 18276
-
 run_php_probe() {
 	local script="$1" pattern="$2"
+	shift 2
 	local php_args=(-d memory_limit=2G)
 	if [[ -n "${CACTI_PR_XDEBUG_EXTENSION:-}" ]]; then
 		php_args+=(-d "zend_extension=$CACTI_PR_XDEBUG_EXTENSION")
 	fi
 	if [[ -f "$script" ]] && grep -Eq "$pattern" <<< "$changed_paths"; then
-		CACTI_PR_RAW_COVERAGE="$CACTI_PR_COVERAGE_OUTPUT" XDEBUG_MODE=coverage php "${php_args[@]}" "$script"
+		CACTI_PR_RAW_COVERAGE="$CACTI_PR_COVERAGE_OUTPUT" XDEBUG_MODE=coverage php "${php_args[@]}" "$script" "$@"
 	fi
 }
 
-run_php_probe tests/fixtures/Core/Auth/BoundaryContracts.php '^(auth_changepassword\.php|include/global\.php|lib/auth\.php|package_import\.php|tests/fixtures/Core/Auth/BoundaryContracts\.php)'
+# A probe that is a command with its own arguments rather than a PHP script.
+run_command_probe() {
+	local script="$1" pattern="$2"
+	shift 2
+	if [[ -f "$script" ]] && grep -Eq "$pattern" <<< "$changed_paths"; then
+		bash "$script" "$@"
+	fi
+}
 
-run_php_probe tests/fixtures/Core/Rrd/FallbackSourceIdentity.php '^(lib/rrd\.php|tests/fixtures/Core/Rrd/FallbackSourceIdentity\.php)'
+# Run an individual Pest test when its changed-path expression matches.
+run_pest_probe() {
+	local test=$1 pattern=$2
+	shift 2
+	if [[ -f "$test" ]] && grep -Eq "$pattern" <<< "$changed_paths"; then
+		CACTI_PR_RAW_COVERAGE="$CACTI_PR_COVERAGE_OUTPUT" XDEBUG_MODE=coverage php -d memory_limit=2G "$@" \
+			include/vendor/bin/pest --configuration=tests/phpunit.xml "$test"
+	fi
+}
 
-run_php_probe tests/fixtures/UserAdministrationAuditCoverage.php '^(user_admin\.php|lib/functions\.php|tests/fixtures/UserAdministrationAudit)'
-
-run_php_probe tests/fixtures/Core/GraphViewCrossFilterCoverage.php '^(lib/html\.php|lib/html_graph\.php|tests/fixtures/Core/GraphViewCrossFilterCoverage\.php)'
-
-run_php_probe tests/fixtures/Core/TreeFilterDeviceTemplateCoverage.php '^(lib/html_tree\.php|tests/fixtures/Core/TreeFilterDeviceTemplateCoverage\.php)'
-
-run_php_probe tests/fixtures/Core/DataSourceRrdRepairCoverage.php '^(data_sources\.php|tests/fixtures/Core/DataSourceRrdRepairCoverage\.php)'
-
-run_probe tests/e2e/installer-coverage.sh '^(lib/installer\.php|cli/(install_cacti|upgrade_database)\.php|install/(functions|preflight|report|background|install)\.php|tests/e2e/installer)' 18277
+# Each probe group is a file in request_coverage.d, so a change adds a file
+# there instead of a line here. A group names the changed paths that must reach
+# it in "# dispatch:" lines, which test_request_coverage_dispatch.py verifies.
+tools_directory=.
+if [[ "${BASH_SOURCE[0]}" == */* ]]; then
+	tools_directory=${BASH_SOURCE[0]%/*}
+fi
+# shellcheck source=tests/tools/probe_groups.sh
+source "$tools_directory/probe_groups.sh"
+source_probe_groups "$tools_directory/request_coverage.d"

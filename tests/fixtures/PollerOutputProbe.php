@@ -8,44 +8,11 @@ $root = getenv('CACTI_POLLER_SOURCE_ROOT') ?: dirname(__DIR__, 2);
 require dirname(__DIR__, 2) . '/include/vendor/autoload.php';
 define('DATA_INPUT_TYPE_SCRIPT', 1);
 define('DATA_INPUT_TYPE_PHP_SCRIPT_SERVER', 5);
+define('DATA_INPUT_TYPE_STREAM', 7);
+define('DATA_INPUT_TYPE_STREAM_QUERY', 8);
 $scenario = $argv[1] ?? 'partial';
 $state    = ['rows' => [], 'queries' => 0, 'mapping_queries' => 0, 'commands' => [], 'rrd_calls' => 0, 'boost_calls' => 0, 'delete_calls' => 0, 'arrived' => false];
-function probe_load(string $path, string $name) : void {
-	$tokens  = token_get_all(file_get_contents($path));
-	$code    = '';
-	$capture = false;
-	$depth   = 0;
-	$started = false;
-
-	foreach ($tokens as $i => $token) {
-		if (!$capture && is_array($token) && $token[0] === T_FUNCTION) {
-			$j = $i + 1;
-
-			while (is_array($tokens[$j]) && $tokens[$j][0] === T_WHITESPACE) {
-				$j++;
-			}
-			$capture = is_array($tokens[$j]) && $tokens[$j][1] === $name;
-		}
-
-		if (!$capture) {
-			continue;
-		}
-		$code .= is_array($token) ? $token[1] : $token;
-
-		if ($token === '{' || (is_array($token) && in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
-			$depth++;
-			$started = true;
-		}
-
-		if ($token === '}' && --$depth === 0 && $started) {
-			eval($code);
-
-			return;
-		}
-	}
-
-	throw new RuntimeException('Missing production function: ' . $name);
-}
+require __DIR__ . '/ProbeLoader.php';
 function probe_row(int $id, int $time, string $field, string $value, int $fields = 1) : array {
 	return ['local_data_id' => $id, 'unix_time' => $time, 'time' => gmdate('Y-m-d H:i:s', $time), 'rrd_name' => $field, 'output' => $value, 'rrd_num' => $fields, 'rrd_path' => 'source-' . $id, 'data_template_id' => 1];
 }
@@ -120,7 +87,7 @@ function db_execute($sql, ...$args) : bool {
 	if (str_contains($sql, 'INSERT IGNORE INTO poller_output_boost')) {
 		$state['boost_calls']++;
 
-		return $scenario !== 'boost-failure';
+		return true;
 	}
 
 	if (preg_match('/local_data_id IN\s*\(([^)]+)\)/', $sql, $matches)) {
@@ -155,7 +122,7 @@ function read_config_option($key) : string {
 		return str_starts_with($GLOBALS['scenario'], 'boost-') ? 'on' : '';
 	}
 
-	return $key === 'boost_redirect' && $GLOBALS['scenario'] === 'boost-redirect' ? 'on' : '';
+	return '';
 }
 function set_config_option(...$args) : void {
 }
@@ -202,7 +169,7 @@ function rrdtool_execute($command, ...$args) : string|false {
 		$state['arrived'] = true;
 	}
 
-	if (($scenario === 'retry-failed' && $state['rrd_calls'] === 1) || ($scenario === 'boundary-failure' && str_contains($command, 'source-40000') && str_contains($command, '1700000000:')) || in_array($scenario, ['failed', 'boost-failure'], true) || ($scenario === 'mixed' && str_contains($command, 'source-1'))) {
+	if (($scenario === 'retry-failed' && $state['rrd_calls'] === 1) || ($scenario === 'boundary-failure' && str_contains($command, 'source-40000') && str_contains($command, '1700000000:')) || $scenario === 'failed' || ($scenario === 'mixed' && str_contains($command, 'source-1'))) {
 		return false;
 	}
 
@@ -217,6 +184,7 @@ foreach (['cacti_sizeof', 'array_rekey', 'is_hexadecimal'] as $name) {
 	probe_load($root . '/lib/functions.php', $name);
 }
 probe_load($root . '/lib/rrd.php', 'rrdtool_function_update');
+probe_load($root . '/lib/rrd.php', 'rrdtool_add_missing_ds');
 
 foreach (['boost_flush_output_batch', 'boost_poller_on_demand'] as $name) {
 	probe_load($root . '/lib/boost.php', $name);

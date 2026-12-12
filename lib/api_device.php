@@ -27,8 +27,6 @@
  *
  * @param int    $poller_id The ID of the poller for which the device cache CRC is being updated.
  * @param string $variable  The base name of the variable to store the hash. Defaults to 'poller_replicate_device_cache_crc'.
- *
- * @return void
  */
 function api_device_cache_crc_update(int $poller_id, string $variable = 'poller_replicate_device_cache_crc') : void {
 	$hash = hash('ripemd160', date('Y-m-d H:i:s') . random_int(0, mt_getrandmax()) . "$poller_id");
@@ -39,8 +37,7 @@ function api_device_cache_crc_update(int $poller_id, string $variable = 'poller_
 /**
  * Removes a device from the system.
  *
- * @param  int  $device_id The ID of the device to be removed.
- * @return void
+ * @param int $device_id The ID of the device to be removed.
  */
 function api_device_remove(int $device_id) : void {
 	$poller_id = db_fetch_cell_prepared('SELECT poller_id
@@ -55,7 +52,7 @@ function api_device_remove(int $device_id) : void {
 	object_cache_get_totals('device_delete', $device_id);
 
 	if (!db_begin_transaction()) {
-		raise_message('device_remove_failed_' . $device_id, __esc('Unable to remove Device %s because a database transaction could not be started.', $device_id), MESSAGE_LEVEL_ERROR);
+		raise_message('device_remove_failed_' . $device_id, __('Unable to remove Device %s because a database transaction could not be started.', $device_id), MESSAGE_LEVEL_ERROR);
 
 		return;
 	}
@@ -78,7 +75,7 @@ function api_device_remove(int $device_id) : void {
 
 		if ($remaining_graphs === false || $remaining_graphs > 0) {
 			db_rollback_transaction();
-			raise_message('device_graph_remove_failed_' . $device_id, __esc('Unable to remove Device %s because Graph cleanup did not complete.', $device_id), MESSAGE_LEVEL_ERROR);
+			raise_message('device_graph_remove_failed_' . $device_id, __('Unable to remove Device %s because Graph cleanup did not complete.', $device_id), MESSAGE_LEVEL_ERROR);
 
 			return;
 		}
@@ -99,7 +96,7 @@ function api_device_remove(int $device_id) : void {
 	foreach ($cleanup_queries as [$sql, $params]) {
 		if (db_execute_prepared($sql, $params) === false) {
 			db_rollback_transaction();
-			raise_message('device_remove_failed_' . $device_id, __esc('Unable to remove Device %s because dependent database cleanup failed.', $device_id), MESSAGE_LEVEL_ERROR);
+			raise_message('device_remove_failed_' . $device_id, __('Unable to remove Device %s because dependent database cleanup failed.', $device_id), MESSAGE_LEVEL_ERROR);
 
 			return;
 		}
@@ -113,14 +110,14 @@ function api_device_remove(int $device_id) : void {
 
 	if ($removed === false) {
 		db_rollback_transaction();
-		raise_message('device_remove_failed_' . $device_id, __esc('Unable to remove Device %s because its primary database record could not be updated.', $device_id), MESSAGE_LEVEL_ERROR);
+		raise_message('device_remove_failed_' . $device_id, __('Unable to remove Device %s because its primary database record could not be updated.', $device_id), MESSAGE_LEVEL_ERROR);
 
 		return;
 	}
 
 	if (!db_commit_transaction()) {
 		db_rollback_transaction();
-		raise_message('device_remove_failed_' . $device_id, __esc('Unable to remove Device %s because its database transaction could not be committed.', $device_id), MESSAGE_LEVEL_ERROR);
+		raise_message('device_remove_failed_' . $device_id, __('Unable to remove Device %s because its database transaction could not be committed.', $device_id), MESSAGE_LEVEL_ERROR);
 
 		return;
 	}
@@ -149,8 +146,6 @@ function api_device_remove(int $device_id) : void {
  *
  * @param array|int $device_ids An array of device IDs or a single device ID to be purged.
  * @param int       $poller_id  The ID of the remote poller. Default is 0.
- *
- * @return void
  */
 function api_device_purge_from_remote(array|int $device_ids, int $poller_id = 0) : void {
 	if (!is_array($device_ids)) {
@@ -160,7 +155,7 @@ function api_device_purge_from_remote(array|int $device_ids, int $poller_id = 0)
 	if ($poller_id > 1) {
 		if (remote_poller_up($poller_id)) {
 			if (($rcnn_id = poller_push_to_remote_db_connect($poller_id, true)) !== false) {
-				$int_device_ids = array_map('intval', $device_ids);
+				$int_device_ids = array_map(intval(...), $device_ids);
 
 				db_execute('DELETE FROM host             WHERE      ' . db_in_clause('id', $int_device_ids), true, $rcnn_id);
 				db_execute('DELETE FROM host_graph       WHERE ' . db_in_clause('host_id', $int_device_ids), true, $rcnn_id);
@@ -178,10 +173,10 @@ function api_device_purge_from_remote(array|int $device_ids, int $poller_id = 0)
 				db_execute('DELETE FROM data_local       WHERE ' . db_in_clause('host_id', $int_device_ids), true, $rcnn_id);
 				db_execute('DELETE FROM graph_local      WHERE ' . db_in_clause('host_id', $int_device_ids), true, $rcnn_id);
 			} else {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 			}
 		} else {
-			raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+			raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 		}
 
 		foreach ($device_ids as $id) {
@@ -196,8 +191,6 @@ function api_device_purge_from_remote(array|int $device_ids, int $poller_id = 0)
 
 /**
  * Remove any devices from the database that are marked for deletion.
- *
- * @return void
  */
 function api_device_purge_deleted_devices() : void {
 	$devices = db_fetch_assoc_prepared('SELECT id, poller_id
@@ -230,8 +223,6 @@ function api_device_purge_deleted_devices() : void {
  *
  * @param array $device_ids  An array of device IDs to be removed.
  * @param int   $delete_type The type of deletion to perform
- *
- * @return void
  */
 function api_device_remove_multi(array $device_ids, int $delete_type = 2) : void {
 	if (cacti_sizeof($device_ids)) {
@@ -249,7 +240,7 @@ function api_device_remove_multi(array $device_ids, int $delete_type = 2) : void
 		$data_sources = [];
 		$graphs       = [];
 
-		$int_device_ids    = array_map('intval', $device_ids);
+		$int_device_ids    = array_map(intval(...), $device_ids);
 		$devices_to_delete = implode(', ', $int_device_ids);
 
 		$data_sources = array_rekey(
@@ -381,8 +372,6 @@ function api_device_remove_multi(array $device_ids, int $delete_type = 2) : void
  * Disable an array of device ids
  *
  * @param array $device_ids An array of device IDs to be disabled.
- *
- * @return void
  */
 function api_device_disable_devices(array $device_ids) : void {
 	$raised = [];
@@ -405,11 +394,11 @@ function api_device_disable_devices(array $device_ids) : void {
 						AND (deleted = '' OR (deleted = 'on' AND disabled = ''))",
 						[$device_id], true, $rcnn_id);
 				} elseif (!isset($raised[$poller_id])) {
-					raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+					raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 					$raised[$poller_id] = true;
 				}
 			} elseif (!isset($raised[$poller_id])) {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 				$raised[$poller_id] = true;
 			}
 		}
@@ -420,8 +409,6 @@ function api_device_disable_devices(array $device_ids) : void {
  * Enable an array of device ids
  *
  * @param array $device_ids An array of device IDs to be enabled.
- *
- * @return void
  */
 function api_device_enable_devices(array $device_ids) : void {
 	$raised = [];
@@ -453,11 +440,11 @@ function api_device_enable_devices(array $device_ids) : void {
 						WHERE host_id = ?',
 						[$device_id], '', true, $rcnn_id);
 				} elseif (!isset($raised[$poller_id])) {
-					raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+					raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 					$raised[$poller_id] = true;
 				}
 			} elseif (!isset($raised[$poller_id])) {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 
 				$raised[$poller_id] = true;
 			}
@@ -472,21 +459,35 @@ function api_device_enable_devices(array $device_ids) : void {
 		 * Only reprime poller cache if empty this allows support for pre 1.2.16
 		 * enable behavior.
 		 */
-		if (!cacti_sizeof($poller_cache)) {
+		if ((int) $poller_cache === 0) {
 			// update poller cache
 			$data_sources = db_fetch_assoc_prepared('SELECT id
 				FROM data_local
 				WHERE host_id = ?',
 				[$device_id]);
 
-			$poller_items = $local_data_ids = [];
+			$poller_items   = [];
+			$local_data_ids = [];
 
 			if (cacti_sizeof($data_sources)) {
 				foreach ($data_sources as $data_source) {
 					$local_data_ids[] = $data_source['id'];
 
 					// $poller_id was already looked up above for this $device_id
-					$poller_items = array_merge($poller_items, update_poller_cache($data_source['id'], false, $poller_id));
+					$items = update_poller_cache($data_source['id'], false, $poller_id);
+
+					if (cacti_sizeof($items)) {
+						foreach ($items as $item) {
+							$poller_items[] = $item;
+						}
+					}
+
+					if (cacti_sizeof($local_data_ids) >= 500) {
+						poller_update_poller_cache_from_buffer($local_data_ids, $poller_items, $poller_id);
+
+						$poller_items   = [];
+						$local_data_ids = [];
+					}
 				}
 			}
 
@@ -500,11 +501,11 @@ function api_device_enable_devices(array $device_ids) : void {
 				if (($rcnn_id = poller_push_to_remote_db_connect($device_id)) !== false) {
 					poller_push_reindex_data_to_poller($device_id, 0, true, $rcnn_id);
 				} elseif (!isset($raised[$poller_id])) {
-					raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+					raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 					$raised[$poller_id] = true;
 				}
 			} elseif (!isset($raised[$poller_id])) {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 				$raised[$poller_id] = true;
 			}
 		}
@@ -516,8 +517,6 @@ function api_device_enable_devices(array $device_ids) : void {
  *
  * @param array $device_ids An array of device IDs to update.
  * @param array $post       An associative array containing the POST data with the new options.
- *
- * @return void
  */
 function api_device_change_options(array $device_ids, array $post) : void {
 	global $fields_host_edit;
@@ -525,10 +524,18 @@ function api_device_change_options(array $device_ids, array $post) : void {
 	$previous_poller = -1;
 	$poller_ids      = [];
 	$raised          = [];
+	$stream_kept     = 0;
 
 	foreach ($device_ids as $device_id) {
 		foreach ($fields_host_edit as $field_name => $field_array) {
 			if (isset($post["t_$field_name"])) {
+				if ($field_name == 'poller_id' && api_device_is_stream((int) $device_id)) {
+					// A Stream Device moves itself to the Data Collector that receives its data
+					$stream_kept++;
+
+					continue;
+				}
+
 				if ($field_name == 'poller_id') {
 					$old_poller = db_fetch_cell_prepared('SELECT poller_id
 						FROM host
@@ -553,9 +560,7 @@ function api_device_change_options(array $device_ids, array $post) : void {
 					AND deleted = ''",
 					[gnrv($field_name), $device_id]);
 
-				if (!isset($poller_ids[$device_id])) {
-					$poller_ids[$device_id] = db_fetch_cell_prepared('SELECT poller_id FROM host WHERE id = ?', [$device_id]);
-				}
+				$poller_ids[$device_id] ??= db_fetch_cell_prepared('SELECT poller_id FROM host WHERE id = ?', [$device_id]);
 
 				$poller_id = $poller_ids[$device_id];
 
@@ -568,11 +573,11 @@ function api_device_change_options(array $device_ids, array $post) : void {
 								AND deleted = ''",
 								[gnrv($field_name), $device_id], true, $rcnn_id);
 						} elseif (!isset($raised[$poller_id])) {
-							raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+							raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 							$raised[$poller_id] = true;
 						}
 					} elseif (!isset($raised[$poller_id])) {
-						raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+						raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 						$raised[$poller_id] = true;
 					}
 				}
@@ -585,14 +590,50 @@ function api_device_change_options(array $device_ids, array $post) : void {
 
 		push_out_host($device_id);
 	}
+
+	if ($stream_kept > 0) {
+		raise_message('stream_poller_kept', __('%d Stream Device(s) kept their Data Collector.  A Stream Device moves itself to the Data Collector that receives its data.', $stream_kept), MESSAGE_LEVEL_WARN);
+	}
+}
+
+/**
+ * Tells whether a Device is a Stream Device.  A Stream receiver feeds it,
+ * so it belongs to the Data Collector that receives its data, and the Stream
+ * plugin moves it when that changes.
+ *
+ * @param int $device_id The id of the Device.
+ *
+ * @return bool True for a Stream Device.
+ */
+function api_device_is_stream(int $device_id) : bool {
+	$availability_method = db_fetch_cell_prepared('SELECT availability_method FROM host WHERE id = ?', [$device_id]);
+
+	return $availability_method == AVAIL_STREAM;
+}
+
+/**
+ * Count the Stream Devices among a set of Devices.
+ *
+ * @param array $device_ids The ids of the Devices.
+ *
+ * @return int The number of Stream Devices.
+ */
+function api_device_count_stream(array $device_ids) : int {
+	[$in, $params] = db_in_params($device_ids);
+
+	if ($in === '') {
+		return 0;
+	}
+
+	$params[] = AVAIL_STREAM;
+
+	return (int) db_fetch_cell_prepared("SELECT COUNT(*) FROM host WHERE id IN ($in) AND availability_method = ?", $params);
 }
 
 /**
  * Clear all device level statistics and reset as if the device was new in Cacti
  *
  * @param array $device_ids An array of device IDs for which the statistics need to be cleared.
- *
- * @return void
  */
 function api_device_clear_statistics(array $device_ids) : void {
 	$raised = [];
@@ -617,11 +658,11 @@ function api_device_clear_statistics(array $device_ids) : void {
 						AND deleted = ''",
 						[$device_id], true, $rcnn_id);
 				} elseif (!isset($raised[$poller_id])) {
-					raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+					raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 					$raised[$poller_id] = true;
 				}
 			} elseif (!isset($raised[$poller_id])) {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 				$raised[$poller_id] = true;
 			}
 		}
@@ -633,8 +674,6 @@ function api_device_clear_statistics(array $device_ids) : void {
  * parent Device Template
  *
  * @param array $device_ids An array of device ids
- *
- * @return void
  */
 function api_device_sync_device_templates(array $device_ids) : void {
 	foreach ($device_ids as $device_id) {
@@ -655,8 +694,6 @@ function api_device_sync_device_templates(array $device_ids) : void {
  * @param int    $device_id      The ID of the device to which the data query is being added.
  * @param int    $data_query_id  The ID of the data query to be added.
  * @param string $reindex_method The method used for reindexing.
- *
- * @return void
  */
 function api_device_dq_add(int $device_id, int $data_query_id, string $reindex_method) : void {
 	db_execute_prepared('REPLACE INTO host_snmp_query
@@ -674,10 +711,10 @@ function api_device_dq_add(int $device_id, int $data_query_id, string $reindex_m
 					VALUES (?, ?, ?)',
 					[$device_id, $data_query_id, $reindex_method], true, $rcnn_id);
 			} else {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 			}
 		} else {
-			raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+			raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 		}
 	}
 
@@ -688,9 +725,8 @@ function api_device_dq_add(int $device_id, int $data_query_id, string $reindex_m
 /**
  * Removes a device->data query mapping
  *
- * @param  int  $device_id     The ID of the device.
- * @param  int  $data_query_id The ID of the data query to be removed.
- * @return void
+ * @param int $device_id     The ID of the device.
+ * @param int $data_query_id The ID of the data query to be removed.
  */
 function api_device_dq_remove(int $device_id, int $data_query_id) : void {
 	db_execute_prepared('DELETE FROM host_snmp_cache
@@ -707,6 +743,12 @@ function api_device_dq_remove(int $device_id, int $data_query_id) : void {
 		WHERE data_query_id = ?
 		AND host_id = ?',
 		[$data_query_id, $device_id]);
+
+	// a queued reindex for the removed mapping can never succeed, and failed reindexes are retained
+	db_execute_prepared('DELETE FROM poller_command
+		WHERE action = ?
+		AND command = ?',
+		[POLLER_COMMAND_REINDEX, $device_id . ':' . $data_query_id]);
 
 	$poller_id = db_fetch_cell_prepared('SELECT poller_id FROM host WHERE id = ?', [$device_id]);
 
@@ -727,11 +769,16 @@ function api_device_dq_remove(int $device_id, int $data_query_id) : void {
 					WHERE data_query_id = ?
 					AND host_id = ?',
 					[$data_query_id, $device_id], true, $rcnn_id);
+
+				db_execute_prepared('DELETE FROM poller_command
+					WHERE action = ?
+					AND command = ?',
+					[POLLER_COMMAND_REINDEX, $device_id . ':' . $data_query_id], true, $rcnn_id);
 			} else {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 			}
 		} else {
-			raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+			raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 		}
 	}
 }
@@ -742,8 +789,6 @@ function api_device_dq_remove(int $device_id, int $data_query_id) : void {
  * @param int    $device_id      The ID of the device.
  * @param int    $data_query_id  The ID of the data query.
  * @param string $reindex_method The reindex method to be used.
- *
- * @return void
  */
 function api_device_dq_change(int $device_id, int $data_query_id, string $reindex_method) : void {
 	db_execute_prepared('INSERT INTO host_snmp_query
@@ -771,10 +816,10 @@ function api_device_dq_change(int $device_id, int $data_query_id, string $reinde
 					WHERE data_query_id = ?
 					AND host_id = ?', [$data_query_id, $device_id], true, $rcnn_id);
 			} else {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 			}
 		} else {
-			raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+			raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 		}
 	}
 
@@ -787,8 +832,6 @@ function api_device_dq_change(int $device_id, int $data_query_id, string $reinde
  *
  * @param int $device_id         The ID of the device.
  * @param int $graph_template_id The ID of the graph template.
- *
- * @return void
  */
 function api_device_gt_remove(int $device_id, int $graph_template_id) : void {
 	db_execute_prepared('DELETE FROM host_graph
@@ -806,10 +849,10 @@ function api_device_gt_remove(int $device_id, int $graph_template_id) : void {
 					AND host_id = ?',
 					[$graph_template_id, $device_id], true, $rcnn_id);
 			} else {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 			}
 		} else {
-			raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+			raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 		}
 	}
 }
@@ -862,7 +905,8 @@ function api_device_replicate_out(int $device_id, int $poller_id = 1) : bool {
 		WHERE pi.host_id = ?',
 		[$device_id]);
 
-	replicate_table_to_poller($rcnn_id, $data, 'poller_item', $poller_id);
+	// keep the Remote Data Collector's own poll schedule for existing items
+	replicate_table_to_poller($rcnn_id, $data, 'poller_item', ['rrd_next_step']);
 
 	$data = db_fetch_assoc_prepared('SELECT h.*
 		FROM host AS h
@@ -1041,6 +1085,11 @@ function api_device_save(int $id, int $device_template_id, string $description, 
 
 		if (cacti_sizeof($previous)) {
 			$previous_poller = $previous['poller_id'];
+
+			// A Stream Device moves itself to the Data Collector that receives its data
+			if ($previous['availability_method'] == AVAIL_STREAM) {
+				$poller_id = (int) $previous_poller;
+			}
 		} else {
 			$previous_poller = 0;
 		}
@@ -1110,12 +1159,6 @@ function api_device_save(int $id, int $device_template_id, string $description, 
 	 * not disabled = '' => no regexp, but allow nulls */
 	$save['disabled']             = form_input_validate($disabled, 'disabled', '^on$', true, 3);
 
-	if ($save['disabled'] == 'on') {
-		if ($save['id'] > 0) {
-			api_device_disable_devices([$save['id']]);
-		}
-	}
-
 	$quick_save = api_device_quick_save($save);
 
 	$save['availability_method']  = form_input_validate($availability_method, 'availability_method', '^[0-9]+$', false, 3);
@@ -1135,11 +1178,15 @@ function api_device_save(int $id, int $device_template_id, string $description, 
 		$device_id = sql_save($save, 'host');
 
 		if ($device_id) {
+			if ($save['disabled'] == 'on') {
+				api_device_disable_devices([$device_id]);
+			}
+
 			if ($previous_poller > 1 && $poller_id != $previous_poller) {
 				if (remote_poller_up($previous_poller)) {
 					api_device_purge_from_remote($device_id, $previous_poller);
 				} else {
-					raise_message('poller_down_' . $save['id'], __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $previous_poller), MESSAGE_LEVEL_WARN);
+					raise_message('poller_down_' . $save['id'], __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $previous_poller), MESSAGE_LEVEL_WARN);
 					$raised = true;
 				}
 			}
@@ -1152,11 +1199,11 @@ function api_device_save(int $id, int $device_template_id, string $description, 
 						$save['id'] = $device_id;
 						sql_save($save, 'host', 'id', true, $rcnn_id);
 					} elseif (!$raised) {
-						raise_message('poller_down_' . $save['id'], __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+						raise_message('poller_down_' . $save['id'], __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 						$raised = true;
 					}
 				} elseif (!$raised) {
-					raise_message('poller_down_' . $save['id'], __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+					raise_message('poller_down_' . $save['id'], __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 					$raised = true;
 				}
 			}
@@ -1189,10 +1236,10 @@ function api_device_save(int $id, int $device_template_id, string $description, 
 								WHERE host_id = ?',
 								[$device_id], true, $rcnn_id);
 						} elseif (!$raised) {
-							raise_message('poller_down_' . $save['id'], __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+							raise_message('poller_down_' . $save['id'], __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 						}
 					} elseif (!$raised) {
-						raise_message('poller_down_' . $save['id'], __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+						raise_message('poller_down_' . $save['id'], __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 					}
 				}
 			}
@@ -1202,6 +1249,10 @@ function api_device_save(int $id, int $device_template_id, string $description, 
 			// push out relevant fields to data sources using this host
 			if (!$quick_save) {
 				push_out_host($device_id, 0);
+			}
+
+			if ($id > 0 && $poller_id > 1 && $poller_id != $previous_poller) {
+				api_device_replicate_out($device_id, $poller_id);
 			}
 
 			// the host substitution cache is now stale; purge it
@@ -1379,8 +1430,6 @@ function api_device_quick_save(array &$save) : bool {
  *
  * @param int $device_id          The ID of the device to update.
  * @param int $device_template_id The ID of the new device template to assign to the device.
- *
- * @return void
  */
 function api_device_update_host_template(int $device_id, int $device_template_id) : void {
 	static $raised = [];
@@ -1406,11 +1455,11 @@ function api_device_update_host_template(int $device_id, int $device_template_id
 					AND deleted = ""',
 					[$device_template_id, $device_id], true, $rcnn_id);
 			} elseif (!isset($raised[$poller_id])) {
-				raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+				raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 				$raised[$poller_id] = true;
 			}
 		} elseif (!isset($raised[$poller_id])) {
-			raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+			raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 			$raised[$poller_id] = true;
 		}
 	}
@@ -1437,11 +1486,11 @@ function api_device_update_host_template(int $device_id, int $device_template_id
 							VALUES (?, ?, ?)',
 							[$device_id, $snmp_query['snmp_query_id'], read_config_option('reindex_method')], true, $rcnn_id);
 					} elseif ($raised[$poller_id]) {
-						raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+						raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 						$raised[$poller_id] = true;
 					}
 				} elseif (!isset($raised[$poller_id])) {
-					raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+					raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 					$raised[$poller_id] = true;
 				}
 			}
@@ -1473,11 +1522,11 @@ function api_device_update_host_template(int $device_id, int $device_template_id
 							VALUES (?, ?)',
 							[$device_id, $graph_template['graph_template_id']], true, $rcnn_id);
 					} elseif (!isset($raised[$poller_id])) {
-						raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+						raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 						$raised[$poller_id] = true;
 					}
 				} elseif (!isset($raised[$poller_id])) {
-					raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+					raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 					$raised[$poller_id] = true;
 				}
 			}
@@ -1506,10 +1555,11 @@ function api_device_update_host_template(int $device_id, int $device_template_id
 			WHERE htg.host_template_id = ?
 		) AS result
 		ON hg.graph_template_id=result.gtid
-		WHERE gt.id NOT IN (SELECT graph_template_id FROM snmp_query_graph)
+		WHERE hg.host_id = ?
+		AND gt.id NOT IN (SELECT graph_template_id FROM snmp_query_graph)
 	    HAVING gtid IS NULL
 	    ORDER BY gt.name',
-		[$device_id, $device_template_id]
+		[$device_id, $device_template_id, $device_id]
 	);
 
 	if (cacti_sizeof($unused_graph_templates)) {
@@ -1529,11 +1579,11 @@ function api_device_update_host_template(int $device_id, int $device_template_id
 							AND graph_template_id = ?',
 							[$device_id, $unused_graph_template['id']], true, $rcnn_id);
 					} elseif (!isset($raised[$poller_id])) {
-						raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+						raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 						$raised[$poller_id] = true;
 					}
 				} elseif (!isset($raised[$poller_id])) {
-					raise_message('poller_down_' . $poller_id, __esc('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
+					raise_message('poller_down_' . $poller_id, __('Remote Poller %s is Down, you will need to perform a FullSync once it is up again', $poller_id), MESSAGE_LEVEL_WARN);
 					$raised[$poller_id] = true;
 				}
 			}
@@ -1590,11 +1640,9 @@ function api_device_change_field_match(string $field_name) : bool {
  * @param int          $device_template The ID of the device template to synchronize.
  * @param array|string $device_ids      An array or comma-separated string of device IDs to update. Default is an empty string.
  * @param bool         $down_devices    Whether to include down devices in the synchronization. Default is false.
- *
- * @return void
  */
 function api_device_template_sync_template(int $device_template, array|string $device_ids = '', bool $down_devices = false) : void {
-	if ($down_devices == true) {
+	if ($down_devices === true) {
 		$status_where = '';
 	} else {
 		$status_where = ' AND status IN(3,2)';
@@ -1616,7 +1664,7 @@ function api_device_template_sync_template(int $device_template, array|string $d
 	}
 
 	if (cacti_sizeof($device_ids)) {
-		$device_ids   = array_map('intval', $device_ids);
+		$device_ids   = array_map(intval(...), $device_ids);
 		$status_where .= ' AND ' . db_in_clause('host.id', $device_ids);
 	}
 
@@ -1642,8 +1690,6 @@ function api_device_template_sync_template(int $device_template, array|string $d
  *
  * @param string|null $device_id   The ID of the device to ping. If null or empty, an error message is printed.
  * @param bool        $from_remote Indicates if the request is from a remote source. Default is false.
- *
- * @return void
  */
 function api_device_ping_device(string|null $device_id, bool $from_remote = false) : void {
 	global $snmp_error;
@@ -1672,7 +1718,7 @@ function api_device_ping_device(string|null $device_id, bool $from_remote = fals
 	$am   = $host['availability_method'];
 	$anym = false;
 
-	if ($host['poller_id'] != POLLER_ID && $from_remote == false) {
+	if ($host['poller_id'] != POLLER_ID && $from_remote === false) {
 		$url = CACTI_PATH_URL . 'remote_agent.php?action=ping&host_id=' . $host['id'];
 
 		$results = call_remote_data_collector($host['poller_id'], $url);
@@ -1811,7 +1857,7 @@ function api_device_ping_device(string|null $device_id, bool $from_remote = fals
 		print "<span class='" . $class . "'>" . htmle($ping->ping_response) . "</span>\n";
 	}
 
-	if ($anym == false && $host['disabled'] != 'on') {
+	if ($anym === false && $host['disabled'] != 'on') {
 		print __('No Ping or SNMP Availability Check in Use') . "<br><br>\n";
 	}
 }
@@ -1878,8 +1924,6 @@ function api_duplicate_device_template(int $_host_template_id, string $host_temp
  *
  * @param string $message The message to be logged.
  * @param bool   $force   If true, forces the message to be logged regardless of the debug setting. Default is false.
- *
- * @return void
  */
 function api_clone_message($message, $force = false) : void {
 	global $debug;
@@ -2612,7 +2656,7 @@ function api_clone_device_template(int $template_id, string $template_name, stri
 
 	$device_template_hash = generate_hash();
 
-	if ($template_name == '') {
+	if ($template_name === '') {
 		$new_name = $device_template['name'] . $suffix;
 	} else {
 		$new_name = $template_name;
@@ -2676,11 +2720,11 @@ function api_clone_device_template(int $template_id, string $template_name, stri
 	$objects = api_clone_device_template_get_objects($template_id);
 
 	$selection_ids = static function (string $selection, array $available) : array|false {
-		if ($selection == 'all') {
-			return array_map('intval', array_keys($available));
+		if ($selection === 'all') {
+			return array_map(intval(...), array_keys($available));
 		}
 
-		if ($selection == '') {
+		if ($selection === '') {
 			return [];
 		}
 
@@ -2692,7 +2736,7 @@ function api_clone_device_template(int $template_id, string $template_name, stri
 			}
 		}
 
-		return array_values(array_unique(array_map('intval', $ids)));
+		return array_values(array_unique(array_map(intval(...), $ids)));
 	};
 
 	$included_graph_templates = $selection_ids($include_gt, $objects['graph_templates']);
@@ -2720,7 +2764,7 @@ function api_clone_device_template(int $template_id, string $template_name, stri
 	));
 
 	foreach ($objects['data_templates'] as $data_template_id => $data_template) {
-		$graph_template_ids = array_map('intval', array_keys($data_template['graph_template_ids']));
+		$graph_template_ids = array_map(intval(...), array_keys($data_template['graph_template_ids']));
 
 		if (array_intersect($selected_graph_templates, $graph_template_ids) &&
 			!in_array((int) $data_template_id, $selected_data_templates, true)) {
@@ -3215,8 +3259,6 @@ function api_clone_device_template(int $template_id, string $template_name, stri
  *
  * @param string $type The type of download, either 'templates' or 'archives'.
  * @param array  $ids  An array of template or archive IDs to be included in the download.
- *
- * @return void
  */
 function api_device_template_download(string $type, array $ids) : void {
 	if (!in_array($type, ['templates', 'archives'], true)) {
@@ -3238,7 +3280,7 @@ function api_device_template_download(string $type, array $ids) : void {
 	$name = 'unknown';
 
 	if (cacti_sizeof($ids) == 1) {
-		if ($type == 'templates') {
+		if ($type === 'templates') {
 			$name = clean_up_name((string) db_fetch_cell_prepared('SELECT name FROM host_template WHERE id = ?', $ids));
 		} else {
 			$name = clean_up_name((string) db_fetch_cell_prepared('SELECT name FROM host_template_archive WHERE id = ?', $ids));
@@ -3267,7 +3309,7 @@ function api_device_template_download(string $type, array $ids) : void {
 		foreach ($ids as $id) {
 			$data = [];
 
-			if ($type == 'archives') {
+			if ($type === 'archives') {
 				$data = db_fetch_row_prepared('SELECT * FROM host_template_archive WHERE id = ?', [$id]);
 
 				if (!cacti_sizeof($data)) {
@@ -3380,7 +3422,7 @@ function api_device_template_archive_for_export(int $id) : mixed {
 			$success = package_template($xml_data, $info, $files, $debug);
 
 			if ($export_errors || !$success) {
-				raise_message('package_error_' . $id, __esc('There were errors packaging your Device Template: %s.  Errors Follow. ', $info['name']) . str_replace("\n", '<br>', $debug), MESSAGE_LEVEL_ERROR);
+				raise_message_html('package_error_' . $id, __esc('There were errors packaging your Device Template: %s.  Errors Follow. ', $info['name']) . str_replace("\n", '<br>', html_escape($debug)), MESSAGE_LEVEL_ERROR);
 
 				return false;
 			}
@@ -3392,17 +3434,17 @@ function api_device_template_archive_for_export(int $id) : mixed {
 
 				return $output;
 			} else {
-				raise_message("package_error_$id", __esc('Unable to find Package file for Device Template: %s.', $info['name']), MESSAGE_LEVEL_ERROR);
+				raise_message("package_error_$id", __('Unable to find Package file for Device Template: %s.', $info['name']), MESSAGE_LEVEL_ERROR);
 
 				return false;
 			}
 		} else {
-			raise_message("export_failed_$id", __esc('The Export Failed for %s!.  Check the Cacti Log for details', $info['name']), MESSAGE_LEVEL_ERROR);
+			raise_message("export_failed_$id", __('The Export Failed for %s!.  Check the Cacti Log for details', $info['name']), MESSAGE_LEVEL_ERROR);
 
 			return false;
 		}
 	} else {
-		raise_message("export_failed_$id", __esc('Export Could not find the Device Template with the ID %s!.  Check the Cacti Log for details', $id), MESSAGE_LEVEL_ERROR);
+		raise_message("export_failed_$id", __('Export Could not find the Device Template with the ID %s!.  Check the Cacti Log for details', $id), MESSAGE_LEVEL_ERROR);
 
 		return false;
 	}
@@ -3463,7 +3505,7 @@ function api_device_template_archive(int $id, string $archive_note) : bool {
 			$success = package_template($xml_data, $info, $files, $debug);
 
 			if ($export_errors || !$success) {
-				raise_message('package_error_' . $id, __esc('There were errors packaging your Device Template: %s.  Errors Follow. ', $info['name']) . str_replace("\n", '<br>', $debug), MESSAGE_LEVEL_ERROR);
+				raise_message_html('package_error_' . $id, __esc('There were errors packaging your Device Template: %s.  Errors Follow. ', $info['name']) . str_replace("\n", '<br>', html_escape($debug)), MESSAGE_LEVEL_ERROR);
 
 				return false;
 			}
@@ -3494,22 +3536,22 @@ function api_device_template_archive(int $id, string $archive_note) : bool {
 					]
 				);
 
-				raise_message("package_success_$id", __esc('The Device Template %s was Archived Successfully.', $info['name']), MESSAGE_LEVEL_INFO);
+				raise_message("package_success_$id", __('The Device Template %s was Archived Successfully.', $info['name']), MESSAGE_LEVEL_INFO);
 				unlink($package_file);
 
 				return true;
 			} else {
-				raise_message("package_error_$id", __esc('Unable to find Package file for Device Template: %s.', $info['name']), MESSAGE_LEVEL_ERROR);
+				raise_message("package_error_$id", __('Unable to find Package file for Device Template: %s.', $info['name']), MESSAGE_LEVEL_ERROR);
 
 				return false;
 			}
 		} else {
-			raise_message("export_failed_$id", __esc('The Export Failed for %s!.  Check the Cacti Log for details', $info['name']), MESSAGE_LEVEL_ERROR);
+			raise_message("export_failed_$id", __('The Export Failed for %s!.  Check the Cacti Log for details', $info['name']), MESSAGE_LEVEL_ERROR);
 
 			return false;
 		}
 	} else {
-		raise_message("export_failed_$id", __esc('Export Could not find the Device Template with the ID %s!.  Check the Cacti Log for details', $id), MESSAGE_LEVEL_ERROR);
+		raise_message("export_failed_$id", __('Export Could not find the Device Template with the ID %s!.  Check the Cacti Log for details', $id), MESSAGE_LEVEL_ERROR);
 
 		return false;
 	}

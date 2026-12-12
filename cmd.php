@@ -275,7 +275,7 @@ if ($active_profiles != 1) {
 	);
 
 	// count in PHP over the rows already fetched above instead of re-running the join
-	$script_server_calls = count(array_filter($poller_items, function ($item) {
+	$script_server_calls = count(array_filter($poller_items, function ($item): bool {
 		return in_array((int) $item['action'], [POLLER_ACTION_SCRIPT_PHP, POLLER_ACTION_SCRIPT_PHP_COUNT], true);
 	}));
 
@@ -302,7 +302,7 @@ if ($active_profiles != 1) {
 		$params1
 	);
 
-	$script_server_calls = count(array_filter($poller_items, function ($item) {
+	$script_server_calls = count(array_filter($poller_items, function ($item): bool {
 		return in_array((int) $item['action'], [POLLER_ACTION_SCRIPT_PHP, POLLER_ACTION_SCRIPT_PHP_COUNT], true);
 	}));
 }
@@ -320,6 +320,7 @@ if (cacti_sizeof($poller_items) && read_config_option('poller_enabled') == 'on')
 	$itemcnt        = 0;
 	$host_start     = microtime(true);
 	$set_spike_kill = false;
+	$pipes          = [];
 
 	/* startup Cacti php polling server and include the
 	 * include file for script processing
@@ -331,10 +332,10 @@ if (cacti_sizeof($poller_items) && read_config_option('poller_enabled') == 'on')
 			2 => ['pipe', 'w']  // stderr is a pipe to write to
 		];
 
-		$php_path = read_config_option('path_php_binary');
+		$php_path = cacti_escapeshellarg((string) read_config_option('path_php_binary'));
 
 		$command = $php_path . ' -q ' .
-			CACTI_PATH_BASE . '/script_server.php ' .
+			cacti_escapeshellarg(CACTI_PATH_BASE . '/script_server.php') .
 			' --environ=cmd ' .
 			' --poller=' . $poller_id .
 			' --mode=' . CACTI_CONNECTION;
@@ -389,7 +390,7 @@ if (cacti_sizeof($poller_items) && read_config_option('poller_enabled') == 'on')
 						(local_data_id, rrd_name, time, output)
 						VALUES ' . implode(', ', $output_array), true, $poller_db_cnn_id);
 
-					if (read_config_option('boost_redirect') == 'on' && read_config_option('boost_rrd_update_enable') == 'on') {
+					if (read_config_option('boost_rrd_update_enable') == 'on') {
 						boost_flush_output_batch($output_array, $poller_db_cnn_id);
 					}
 
@@ -498,7 +499,7 @@ if (cacti_sizeof($poller_items) && read_config_option('poller_enabled') == 'on')
 					(local_data_id, rrd_name, time, output)
 					VALUES ' . implode(', ', $output_array), true, $poller_db_cnn_id);
 
-				if (read_config_option('boost_redirect') == 'on' && read_config_option('boost_rrd_update_enable') == 'on') {
+				if (read_config_option('boost_rrd_update_enable') == 'on') {
 					boost_flush_output_batch($output_array, $poller_db_cnn_id);
 				}
 
@@ -534,7 +535,7 @@ if (cacti_sizeof($poller_items) && read_config_option('poller_enabled') == 'on')
 			(local_data_id, rrd_name, time, output)
 			VALUES ' . implode(', ', $output_array), true, $poller_db_cnn_id);
 
-		if (read_config_option('boost_redirect') == 'on' && read_config_option('boost_rrd_update_enable') == 'on') {
+		if (read_config_option('boost_rrd_update_enable') == 'on') {
 			boost_flush_output_batch($output_array, $poller_db_cnn_id);
 		}
 	}
@@ -639,8 +640,9 @@ $hosts = db_fetch_assoc_prepared("SELECT h.id, h.hostname, h.ping_port, h.ping_m
 	ON h.id=pi.host_id
 	WHERE pi.host_id IS NULL
 	AND (h.disabled = '' OR h.disabled IS NULL)
+	AND h.availability_method != ?
 	$sql_where",
-	$params);
+	array_merge([AVAIL_STREAM], $params));
 
 if (cacti_sizeof($hosts)) {
 	cacti_log('NOTE: Found ' . cacti_sizeof($hosts) . ' Device(s) for up/down validation only', true, 'POLLER', $medium);
@@ -652,15 +654,15 @@ if (cacti_sizeof($hosts)) {
 
 		// perform the appropriate ping check of the host
 		if ($ping->ping($host['availability_method'], $host['ping_method'], $host['ping_timeout'], $host['ping_retries'])) {
-			update_host_status(HOST_UP, $host['id'], $ping, $host['availability_method'], $print_data_to_stdout);
-			cacti_log('Device[' . $host['id'] . "] STATUS: Device '" . $host['hostname'] . "' is UP.",
+			$status = update_host_status(HOST_UP, $host['id'], $ping, $host['availability_method'], $print_data_to_stdout);
+			cacti_log('Device[' . $host['id'] . "] STATUS: Device '" . $host['hostname'] . "' is " . ($status === HOST_DOWN ? 'Down, as no Stream data arrives.' : 'UP.'),
 				$print_data_to_stdout,
 				'POLLER',
 				debug_level($host['id'],
 					POLLER_VERBOSITY_MEDIUM));
 		} else {
-			update_host_status(HOST_DOWN, $host['id'], $ping, $host['availability_method'], $print_data_to_stdout);
-			cacti_log('Device[' . $host['id'] . "] STATUS: Device '" . $host['hostname'] . "' is Down.",
+			$status = update_host_status(HOST_DOWN, $host['id'], $ping, $host['availability_method'], $print_data_to_stdout);
+			cacti_log('Device[' . $host['id'] . "] STATUS: Device '" . $host['hostname'] . "' is " . ($status === HOST_UP ? 'UP, as its Stream data arrives.' : 'Down.'),
 				$print_data_to_stdout,
 				'POLLER',
 				debug_level($host['id'],
@@ -691,9 +693,7 @@ function debug_level(int $host_id, int $level) : int {
 		}
 	}
 
-	$level = $debug_enabled[$host_id] ? POLLER_VERBOSITY_NONE : $level;
-
-	return $level;
+	return $debug_enabled[$host_id] ? POLLER_VERBOSITY_NONE : $level;
 }
 
 // let the poller server know about cmd.php being finished
@@ -901,46 +901,22 @@ function collect_device_data(array &$item, array &$error_ds, int $script_timeout
 
 			break;
 		case POLLER_ACTION_SCRIPT:
-			$output = trim(exec_poll($item['arg1'], $script_timeout));
-
-			if ($output == 'U') {
-				$error_ds[$ds] = $ds;
-
-				if (read_config_option('spine_log_level') == 2) {
-					cacti_log("WARNING: Invalid Response, Device[$host_id] DS[$ds] SCRIPT: " . $item['arg1'] . ', output: U',
-						$print_data_to_stdout,
-						'POLLER');
-				}
-			} elseif (!is_numeric($output)) {
-				if (prepare_validate_result($output) == false) {
-					$error_ds[$ds] = $ds;
-
-					if (read_config_option('spine_log_level') == 2) {
-						cacti_log("WARNING: Invalid Response, Device[$host_id] DS[$ds] SCRIPT: " . $item['arg1'] . ", output: $output",
-							$print_data_to_stdout,
-							'POLLER');
-					}
-				}
-			}
-
-			$total_time = (microtime(true) - $thread_start) * 1000;
-
-			cacti_log("Device[$host_id] DS[$ds] TT[" . round($total_time,
-				2) . '] SCRIPT: ' . $item['arg1'] . ", output: $output",
-				$print_data_to_stdout,
-				'POLLER',
-				debug_level($host_id,
-					POLLER_VERBOSITY_MEDIUM));
-
-			break;
 		case POLLER_ACTION_SCRIPT_PHP:
-			$output = trim(str_replace("\n", '', exec_poll_php($item['arg1'], $using_proc_function, $pipes, $cactiphp)));
+			if ($item['action'] == POLLER_ACTION_SCRIPT) {
+				$output = trim(exec_poll($item['arg1'], $script_timeout, $item));
+				$type   = 'SCRIPT';
+			} else {
+				$output = trim(str_replace("\n", '', exec_poll_php($item['arg1'], $using_proc_function, $pipes, $cactiphp)));
+				$type   = 'SERVER';
+			}
+
+			$log_arg1 = poller_redact_snmp_secrets($item['arg1'], $item);
 
 			if ($output == 'U') {
 				$error_ds[$ds] = $ds;
 
 				if (read_config_option('spine_log_level') == 2) {
-					cacti_log("WARNING: Invalid Response, Device[$host_id] DS[$ds] SERVER: " . $item['arg1'] . ', output: U',
+					cacti_log("WARNING: Invalid Response, Device[$host_id] DS[$ds] $type: " . $log_arg1 . ', output: U',
 						$print_data_to_stdout,
 						'POLLER');
 				}
@@ -949,7 +925,7 @@ function collect_device_data(array &$item, array &$error_ds, int $script_timeout
 					$error_ds[$ds] = $ds;
 
 					if (read_config_option('spine_log_level') == 2) {
-						cacti_log("WARNING: Invalid Response, Device[$host_id] DS[$ds] SERVER: " . $item['arg1'] . ", output: $output",
+						cacti_log("WARNING: Invalid Response, Device[$host_id] DS[$ds] $type: " . $log_arg1 . ", output: $output",
 							$print_data_to_stdout,
 							'POLLER');
 					}
@@ -959,7 +935,7 @@ function collect_device_data(array &$item, array &$error_ds, int $script_timeout
 			$total_time = (microtime(true) - $thread_start) * 1000;
 
 			cacti_log("Device[$host_id] DS[$ds] TT[" . round($total_time,
-				2) . '] SERVER: ' . $item['arg1'] . ", output: $output",
+				2) . "] $type: " . $log_arg1 . ", output: $output",
 				$print_data_to_stdout,
 				'POLLER',
 				debug_level($host_id,
@@ -989,16 +965,21 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 		[$host_id]
 	);
 
+	// A Stream Device's status comes from its receivers; like spine, leave it and its items alone
+	if ((int) ($host['availability_method'] ?? 0) === AVAIL_STREAM) {
+		return true;
+	}
+
 	$ping->host = $item;
 	$ping->port = $host['ping_port'];
 
-	// perform the appropriate ping check of the host
+	// perform the appropriate ping check of the host; Stream Availability may change the recorded status, not the collection below
 	if ($ping->ping($host['availability_method'], $host['ping_method'], $host['ping_timeout'], $host['ping_retries'])) {
 		$host_down = false;
 
-		update_host_status(HOST_UP, $host_id, $ping, $host['availability_method'], $print_data_to_stdout);
+		$status = update_host_status(HOST_UP, $host_id, $ping, $host['availability_method'], $print_data_to_stdout);
 
-		cacti_log("Device[$host_id] STATUS: Device '" . $item['hostname'] . "' is UP.",
+		cacti_log("Device[$host_id] STATUS: Device '" . $item['hostname'] . "' is " . ($status === HOST_DOWN ? 'Down, as no Stream data arrives.' : 'UP.'),
 			$print_data_to_stdout,
 			'POLLER',
 			debug_level($host_id,
@@ -1009,9 +990,9 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 		}
 	} else {
 		$host_down = true;
-		update_host_status(HOST_DOWN, $host_id, $ping, $host['availability_method'], $print_data_to_stdout);
+		$status    = update_host_status(HOST_DOWN, $host_id, $ping, $host['availability_method'], $print_data_to_stdout);
 
-		cacti_log("Device[$host_id] STATUS: Device '" . $item['hostname'] . "' is Down.",
+		cacti_log("Device[$host_id] STATUS: Device '" . $item['hostname'] . "' is " . ($status === HOST_UP ? 'UP, as its Stream data arrives.' : 'Down.'),
 			$print_data_to_stdout,
 			'POLLER',
 			debug_level($host_id,
@@ -1040,6 +1021,7 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 
 			foreach ($reindex as $index_item) {
 				$assert_fail = false;
+				$log_arg1    = poller_redact_snmp_secrets($index_item['arg1'], $item);
 
 				switch ($index_item['action']) {
 					case POLLER_ACTION_SNMP:
@@ -1073,7 +1055,7 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 						cacti_log("Device[$host_id] DQ[" .
 							$index_item['data_query_id'] .
 							'] RECACHE OID: ' .
-							$index_item['arg1'] .
+							$log_arg1 .
 							', (assert:' .
 							$index_item['assert_value'] .
 							' ' .
@@ -1088,7 +1070,7 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 
 						break;
 					case POLLER_ACTION_SCRIPT:
-						$output = trim(exec_poll($index_item['arg1'], $script_timeout));
+						$output = trim(exec_poll($index_item['arg1'], $script_timeout, $item));
 
 						if (!is_numeric($output)) {
 							if (prepare_validate_result($output) == false) {
@@ -1112,7 +1094,7 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 						cacti_log("Device[$host_id] DQ[" .
 							$index_item['data_query_id'] .
 							'] RECACHE SCRIPT: ' .
-							$index_item['arg1'] .
+							$log_arg1 .
 							", output: $output",
 							$print_data_to_stdout,
 							'POLLER',
@@ -1150,7 +1132,7 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 						cacti_log("Device[$host_id] DQ[" .
 							$index_item['data_query_id'] .
 							'] RECACHE SERVER: ' .
-							$index_item['arg1'] .
+							$log_arg1 .
 							", output: $output",
 							$print_data_to_stdout,
 							'POLLER',
@@ -1170,7 +1152,7 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 						cacti_log("Device[$host_id] DQ[" .
 							$index_item['data_query_id'] .
 							'] RECACHE OID COUNT: ' .
-							$index_item['arg1'] .
+							$log_arg1 .
 							', output: ' .
 							$output,
 							$print_data_to_stdout,
@@ -1187,7 +1169,7 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 						cacti_log("Device[$host_id] DQ[" .
 							$index_item['data_query_id'] .
 							'] RECACHE CMD COUNT: ' .
-							$index_item['arg1'] .
+							$log_arg1 .
 							", output: $output",
 							$print_data_to_stdout,
 							'POLLER',
@@ -1202,7 +1184,7 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 						cacti_log("Device[$host_id] DQ[" .
 							$index_item['data_query_id'] .
 							'] RECACHE SERVER COUNT: ' .
-							$index_item['arg1'] .
+							$log_arg1 .
 							", output: $output",
 							$print_data_to_stdout,
 							'POLLER',
@@ -1366,8 +1348,6 @@ function display_version() : void {
 
 /**
  * display_help - displays the usage of the function
- *
- * @return void
  */
 function display_help() : void {
 	display_version();

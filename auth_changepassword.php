@@ -54,7 +54,7 @@ switch ($action) {
 $return = validate_redirect_url($_SERVER['HTTP_REFERER'] ?? '', 'index.php');
 
 if (basename($return) != 'auth_changepassword.php') {
-	if (strpos($return, '/plugins/') !== false) {
+	if (str_contains($return, '/plugins/')) {
 		$parts  = explode('/plugins/', $return);
 		$return = CACTI_PATH_URL . 'plugins/' . $parts[1];
 	} else {
@@ -79,7 +79,7 @@ $version = CACTI_VERSION;
 
 global $user_auth_realm_filenames;
 
-if (!cacti_sizeof($user) || $user['realm'] != 0) {
+if (!is_array($user) || !cacti_sizeof($user) || $user['realm'] != 0) {
 	if (!cacti_sizeof($user)) {
 		raise_message(44);
 	} else {
@@ -197,7 +197,7 @@ switch ($action) {
 					[$user_id]);
 
 				$op = $h['password'];
-				$h  = explode('|', $h['password_history']);
+				$h  = explode('|', (string) ($h['password_history'] ?? ''));
 
 				while (cacti_count($h) > $history - 1) {
 					array_shift($h);
@@ -303,19 +303,22 @@ if (isrv('ref')) {
 		$valid = false;
 	}
 
-	// Someone trying to send an invalid host
-	if (!isset($ref_parts['host'])) {
+	// include/auth.php sends a relative path, so only a scheme without a host (javascript:, data:) is invalid
+	if (isset($ref_parts['scheme']) && !isset($ref_parts['host'])) {
 		$valid = false;
 	}
 
-	if ($valid) {
-		$server_addr = $_SERVER['SERVER_ADDR'];
+	// Only an absolute reference carries a host to verify against this server
+	if ($valid && isset($ref_parts['host'])) {
+		$server_addr = $_SERVER['SERVER_ADDR'] ?? '';
+		$server_name = trim((string) ($_SERVER['SERVER_NAME'] ?? ''), '[]');
+		$ref_host    = trim((string) $ref_parts['host'], '[]');
 
-		if (!filter_var($_SERVER['SERVER_NAME'], FILTER_VALIDATE_IP)) {
-			$server_info = dns_get_record($_SERVER['SERVER_NAME'], DNS_ANY);
-			$server_ref  = gethostbyname($ref_parts['host']);
+		if (!filter_var($server_name, FILTER_VALIDATE_IP)) {
+			$server_info = dns_get_record($server_name, DNS_A | DNS_AAAA);
+			$server_ref  = gethostbyname($ref_host);
 
-			if ($server_ref != $server_addr) {
+			if ($server_addr === '' || $server_ref != $server_addr) {
 				$valid = false;
 			}
 
@@ -338,18 +341,21 @@ if (isrv('ref')) {
 
 						break;
 					}
+
+					if (isset($record['ipv6']) && $server_addr !== '' && @inet_pton($record['ipv6']) === @inet_pton($server_addr)) {
+						$valid = true;
+
+						break;
+					}
 				}
 			}
 		} else {
-			$server_ip   = gethostbyname($_SERVER['SERVER_NAME']);
-			$server_ref  = gethostbyname($ref_parts['host']);
-
-			if ($server_ip == $server_ref) {
+			if ($server_name === $ref_host || (@inet_pton($server_name) !== false && @inet_pton($server_name) === @inet_pton($ref_host))) {
 				$valid = true;
+			} else {
+				$valid = false;
 			}
 		}
-	} else {
-		$valid = false;
 	}
 
 	if (!$valid) {
@@ -364,9 +370,9 @@ if (isrv('ref')) {
 }
 
 if ($skip_current) {
-	$title_message = __('Please enter your current password and your new<br>Cacti password.');
-} else {
 	$title_message = __('Please enter your new Cacti password.');
+} else {
+	$title_message = __('Please enter your current password and your new<br>Cacti password.');
 }
 
 html_auth_header('change_password', __('Change Password'), __('Change Password'), $title_message);
@@ -382,18 +388,18 @@ html_auth_header('change_password', __('Change Password'), __('Change Password')
 	<tr>
 <?php if ($skip_current) { ?>
 		<td><?php print __('Username'); ?></td>
-		<td class='nowrap'><input type='hidden' id='current' name='current_password' value=''><?php print $user['username']; ?></td>
+		<td class='nowrap'><input type='hidden' id='current' name='current_password' value=''><?php print isset($user['username']) ? htmle($user['username']) : ''; ?></td>
 <?php } else { ?>
-		<td><?php print __('Current password'); ?></td>
+		<td><label for='current'><?php print __('Current password'); ?></label></td>
 		<td class='nowrap'><input type='password' class='ui-state-default ui-corner-all' id='current' name='current_password' autocomplete='current-password' size='15' maxlength='25' placeholder='********'></td><td></td>
 <?php } ?>
 	</tr>
 	<tr>
-		<td><?php print __('New password'); ?></td>
+		<td><label for='password'><?php print __('New password'); ?></label></td>
 		<td class='nowrap'><input type='password' class='ui-state-default ui-corner-all' id='password' name='password' autocomplete='off' size='15' maxlength='25' placeholder='********'></td><td id='pass_details'><div id='pass' style='float:left;'></div><?php print display_tooltip($secpass_tooltip); ?></td>
 	</tr>
 	<tr>
-		<td><?php print __('Confirm password'); ?></td>
+		<td><label for='password_confirm'><?php print __('Confirm password'); ?></label></td>
 		<td class='nowrap'><input type='password' class='ui-state-default ui-corner-all' id='password_confirm' name='password_confirm' autocomplete='off' size='15' maxlength='25' placeholder='********'></td><td id='pass_details_conf'><div id='passconfirm' style='float:left;'></div></td>
 	</tr>
 	<tr>

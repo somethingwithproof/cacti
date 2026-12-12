@@ -235,7 +235,7 @@ function automation_import_process() : void {
 
 	if (is_array($json_data) && cacti_sizeof($json_data) && isset($json_data['snmp'])) {
 		foreach ($json_data['snmp'] as $snmp) {
-			$return_data += automation_snmp_option_import($snmp);
+			$return_data = array_merge_recursive($return_data, automation_snmp_option_import($snmp));
 		}
 	}
 
@@ -349,6 +349,8 @@ function form_actions() : void {
 
 	// if we are to save this form, instead of display it
 	if (isrv('selected_items')) {
+		csrf_require_post();
+
 		$selected_items = sanitize_unserialize_selected_items(gnrv('selected_items'));
 
 		if ($selected_items != false) {
@@ -373,7 +375,7 @@ function form_actions() : void {
 
 					$(function() {
 						//debugger;
-						DownloadStart(\'automation_snmp.php?action=export&selected_items=' . gnrv('selected_items') . '\');
+						DownloadStart(' . cacti_js_encode(cacti_url('automation_snmp.php', ['action' => 'export', 'selected_items' => serialize($selected_items)])) . ');
 					});
 				</script>
 				<iframe id="download_iframe" style="display:none;"></iframe>';
@@ -569,8 +571,8 @@ function automation_snmp_item_remove_confirm() : void {
 
 			var data = {
 				__csrf_magic: csrfMagicToken,
-				item_id: <?php print grv('item_id'); ?>,
-				id: <?php print grv('id'); ?>
+				item_id: <?php print gfrv('item_id'); ?>,
+				id: <?php print gfrv('id'); ?>
 			}
 
 			postUrl(options, data);
@@ -579,7 +581,7 @@ function automation_snmp_item_remove_confirm() : void {
 
 	function automationSnmpRemoveItemFinalize(data) {
 		$('#cdialog').dialog('close');
-		loadUrl({url:'automation_snmp.php?action=edit&id=<?php print grv('id'); ?>'})
+		loadUrl({url:'automation_snmp.php?action=edit&id=<?php print gfrv('id'); ?>'})
 	}
 
 	</script>
@@ -642,8 +644,8 @@ function automation_snmp_item_edit() : void {
 	];
 
 	// drop the legacy MD5/DES SNMPv3 algorithms from the pickers when disabled
-	$fields_automation_snmp_item_edit['snmp_auth_protocol']['array'] = snmp_auth_protocol_options(isset($automation_snmp_item['snmp_auth_protocol']) ? $automation_snmp_item['snmp_auth_protocol'] : '');
-	$fields_automation_snmp_item_edit['snmp_priv_protocol']['array'] = snmp_priv_protocol_options(isset($automation_snmp_item['snmp_priv_protocol']) ? $automation_snmp_item['snmp_priv_protocol'] : '');
+	$fields_automation_snmp_item_edit['snmp_auth_protocol']['array'] = snmp_auth_protocol_options($automation_snmp_item['snmp_auth_protocol'] ?? '');
+	$fields_automation_snmp_item_edit['snmp_priv_protocol']['array'] = snmp_priv_protocol_options($automation_snmp_item['snmp_priv_protocol'] ?? '');
 
 	/* For a new Automation SNMP item the auth/priv defaults come from the global
 	 * setting, which on an upgraded install may still be a legacy MD5/DES value just
@@ -667,7 +669,7 @@ function automation_snmp_item_edit() : void {
 	html_end_box(true, true);
 
 	form_hidden_box('item_id', (isrv('item_id') ? grv('item_id') : '0'), '');
-	form_hidden_box('id', (isset($automation_snmp_item['snmp_id']) ? $automation_snmp_item['snmp_id'] : '0'), '');
+	form_hidden_box('id', ($automation_snmp_item['snmp_id'] ?? '0'), '');
 	form_hidden_box('save_component_automation_snmp_item', '1', '');
 
 	form_save_button('automation_snmp.php?action=edit&id=' . grv('id'));
@@ -868,7 +870,7 @@ function automation_snmp_edit() : void {
 		<?php if (read_config_option('drag_and_drop') == 'on') { ?>
 		$('#snmp_item').tableDnD({
 			onDrop: function(table, row) {
-				loadUrl({url:'automation_snmp.php?action=ajax_dnd&id=<?php isrv('id') ? print grv('id') : print 0; ?>&'+$.tableDnD.serialize()})
+				loadUrl({url:'automation_snmp.php?action=ajax_dnd&id=<?php print gfrv('id'); ?>&'+$.tableDnD.serialize()})
 			}
 		});
 		<?php } ?>
@@ -885,7 +887,7 @@ function automation_snmp_edit() : void {
 					applySkin();
 
 					$('#cdialog').dialog({
-						title: '<?php print __('Delete SNMP Option Item'); ?>',
+						title: <?php print json_encode(__('Delete SNMP Option Item')); ?>,
 						close: function () { $('.delete').blur(); $('.selectable').removeClass('selected'); },
 						minHeight: 80,
 						minWidth: 500

@@ -282,8 +282,48 @@ label {
 	display: none;
 }
 
+.cols1 {
+	width: 100%;
+	display:table-cell;
+}
+
+.cols2 {
+	width: 50%;
+	display:table-cell;
+}
+
+.cols3 {
+	width: 33%;
+	display:table-cell;
+}
+
+.cols4 {
+	width: 25%;
+	display:table-cell;
+}
+
+.cols5 {
+	width: 20%;
+	display:table-cell;
+}
+
+.cols6 {
+	width: 16.6%;
+	display:table-cell;
+}
+
+.graphPage {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-start;
+}
+
 .nowrap {
 	white-space: nowrap;
+}
+
+.prewrap {
+	white-space: pre-wrap;
 }
 
 .wrap {
@@ -344,7 +384,7 @@ label {
 
 .badpassword {
 	padding: 4px;
-	color: red;
+	color: #ff6b6b;
 	font-size: 1.5em !important;
 	vertical-align: bottom;
 }
@@ -362,7 +402,7 @@ label {
 }
 
 .notAssociated {
-	color: red;
+	color: #ff6b6b;
 	font-weight: bold;
 }
 
@@ -381,24 +421,24 @@ label {
 }
 
 .running {
-	color: red;
+	color: #ff6b6b;
 	font-weight: bold;
 }
 
 .newObject {
-	color: blue;
+	color: #8fb6e8;
 }
 
 .updateObject {
-	color: grey;
+	color: var(--dp-text-muted);
 }
 
 .unmetDependency {
-	color: red;
+	color: #ff6b6b;
 }
 
 .foundDependency {
-	color: navy;
+	color: #8fb6e8;
 }
 
 .success {
@@ -406,7 +446,7 @@ label {
 }
 
 .failed {
-	color: red;
+	color: #ff6b6b;
 }
 
 .accessGranted {
@@ -419,12 +459,12 @@ label {
 }
 
 .accessRestricted {
-	color: red;
+	color: #ff6b6b;
 	font-weight: bold;
 }
 
 .accessRestrictedItem {
-	color: red;
+	color: #ff6b6b;
 }
 
 .deleteIcon {
@@ -502,11 +542,11 @@ label {
 }
 
 .deviceDown {
-	color: #ff0000 !important;
+	color: #ff6b6b !important;
 }
 
 .deviceUnknown {
-	color: #0000ff !important;
+	color: #8fb6e8 !important;
 }
 
 .deviceDisabled {
@@ -518,7 +558,7 @@ label {
 }
 
 .deviceError {
-	color: #750F7D !important;
+	color: #c792ea !important;
 }
 
 .deviceDownMuted {
@@ -534,11 +574,11 @@ label {
 }
 
 .deviceWarning {
-	color: #aa7807 !important;
+	color: #ffab52 !important;
 }
 
 .deviceAlert {
-	color: #660000 !important;
+	color: #ff6b6b !important;
 }
 
 /* Device status pills - rounded translucent badges per state (get_colored_device_status) */
@@ -691,7 +731,6 @@ label {
 	display: block;
 	padding: 2px 15px 2px 15px;
 	font-size: 14px;
-	font-weight: light;
 	color: var(--dp-text);
 	text-decoration: none;
 }
@@ -721,7 +760,6 @@ label {
 	display: block;
 	padding: 2px 15px 2px 15px;
 	font-size: 14px;
-	font-weight: light;
 	color: var(--dp-text);
 	text-decoration: none;
 }
@@ -809,10 +847,10 @@ label {
 }
 
 .even-alternate {
-	#background: none repeat scroll 0 0 var(--dp-panel-alt);
-	#background-color: var(--dp-panel-alt);
+	/* background: none repeat scroll 0 0 var(--dp-panel-alt); */
+	/* background-color: var(--dp-panel-alt); */
 	border: none;
-	#box-shadow: 0 0 1px rgba(0, 0, 0, 0.1);
+	/* box-shadow: 0 0 1px rgba(0, 0, 0, 0.1); */
 }
 
 .saveRow {
@@ -1035,7 +1073,6 @@ label {
 /* Graph action icons: hidden until the row is hovered (ported from the dark theme) */
 .graphDrillDown {
 	vertical-align: top;
-	align-self: left;
 	z-index: 4;
 	padding: 3px;
 	height: 100%;
@@ -1254,7 +1291,7 @@ legend {
 
 .textError {
 	font-size: 12px;
-	color: red;
+	color: #ff6b6b;
 }
 
 .textWarning {
@@ -1353,9 +1390,11 @@ legend {
 	float: left;
 	padding-left: 3px;
 	text-align: left;
-	display: block;
+	display: flex;
+	align-items: center;
+	box-sizing: border-box;
 	width: 100%;
-	height: 28px;
+	min-height: 28px;
 	line-height: 28px;
 	font-size: 1em;
 	font-weight: 700;
@@ -1364,12 +1403,13 @@ legend {
 
 .cactiTableTitle {
 	color: var(--dp-text);
-	float: left;
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
 	padding-left: 3px;
 	text-align: left;
 	display: block;
-	width: 70%;
-	height: 28px;
+	min-height: 28px;
 	line-height: 28px;
 	font-size: 1em;
 	font-weight: 700;
@@ -1377,11 +1417,10 @@ legend {
 }
 
 .cactiTableButton {
-	float: right;
+	flex: 0 0 auto;
 	padding: 0px;
 	display: block;
 	text-align: right;
-	width: calc(30% - 3px);
 	height: 28px;
 	line-height: 28px;
 	background: var(--dp-header);
@@ -1401,6 +1440,10 @@ legend {
 	padding: 0px;
 	white-space: nowrap;
 	overflow: hidden;
+}
+
+.cactiTableTitle span {
+	white-space: normal;
 }
 
 .cactiTableButton i {
@@ -1769,6 +1812,73 @@ legend {
 	background-color: var(--dp-accent);
 }
 
+.settingsFilter {
+	display: table;
+	white-space: nowrap;
+}
+
+.settingsFilter div {
+	display: table-cell;
+	padding: 5px 0px 5px 5px;
+	vertical-align: middle;
+}
+
+.pingRow {
+	padding-left: 5px;
+	min-height: 50px;
+	vertical-align: text-top;
+	display: table-cell;
+	margin: 0px;
+}
+
+.confirm_actions .formColumnLeft {
+	min-width: 10%;
+	max-width: 45%;
+	width: initial;
+	display: table-cell;
+	float: initial;
+	vertical-align: middle;
+}
+
+.confirm_actions .formColumnRight {
+	display: table-cell;
+	float: initial;
+}
+
+.confirm_actions label {
+	white-space: wrap;
+}
+
+.formConfirmRadio {
+	width: 10px;
+}
+
+.formConfirmRow {
+	margin: 3px;
+}
+
+.formConfirmRow td {
+	padding: 3px 8px;
+}
+
+.formConfirmRow td:first-child {
+	width: 1%;
+}
+
+.ui-selectmenu-search input {
+	width: 100%;
+}
+
+.tableHeaderGraph {
+	background: var(--dp-overlay);
+}
+
+.tableHeaderGraph span {
+	padding: 3px;
+	line-height: 25px;
+	color: var(--dp-text);
+}
+
 .tableHeader {
 	display: table-row;
 	color: var(--dp-text);
@@ -1959,7 +2069,7 @@ th.sortable {
 }
 
 .popupBox {
-	#z-index: 2;
+	/* z-index: 2; */
 	position: absolute;
 	padding: 0px;
 	display: none;
@@ -2014,7 +2124,7 @@ th.sortable {
 }
 
 .txtErrorText {
-	color: #FF0000;
+	color: #ff6b6b;
 	font-size: 12px;
 	font-weight: bold;
 }
@@ -2627,7 +2737,10 @@ tr#realtime td:first-child {
 }
 
 .ui-multiselect-header {
-	background-color: var(--dp-row-even);
+	background: var(--dp-row-even);
+	background-image: none;
+	border: 1px solid var(--dp-border);
+	color: var(--dp-text);
 	margin-bottom: 5px;
 }
 
@@ -2653,6 +2766,66 @@ tr#realtime td:first-child {
 .ui-multiselect-filter-label > input {
 	padding: 2px;
 	margin-left: 4px;
+}
+
+/* jQuery multiselect - jquery.multiselect.css is stock, so repaint the button
+   and popup menu onto this theme's palette here to match the select2
+   controls instead of the jquery-ui.css surfaces. */
+.ui-multiselect.ui-state-default {
+	background: var(--dp-panel);
+	background-image: none;
+	border: 1px solid var(--dp-border);
+	color: var(--dp-text);
+	text-transform: none;
+}
+
+.ui-multiselect.ui-state-default:hover,
+.ui-multiselect.ui-state-hover,
+.ui-multiselect.ui-state-focus,
+.ui-multiselect.ui-state-active {
+	background: var(--dp-panel-alt);
+	background-image: none;
+	border-color: var(--dp-border);
+	color: var(--dp-text);
+}
+
+.ui-multiselect.ui-state-disabled {
+	background: var(--dp-panel-alt);
+	color: var(--dp-text-muted);
+}
+
+.ui-multiselect-menu.ui-widget-content {
+	background: var(--dp-panel);
+	background-image: none;
+	border: 1px solid var(--dp-border);
+	color: var(--dp-text);
+}
+
+.ui-multiselect-checkboxes label {
+	color: var(--dp-text);
+}
+
+.ui-multiselect-checkboxes label.ui-state-hover {
+	background: var(--dp-header);
+	background-image: none;
+	border: 1px solid transparent;
+	color: var(--dp-text);
+}
+
+.ui-multiselect-checkboxes label.ui-state-active {
+	background: var(--dp-panel-alt);
+	background-image: none;
+	border: 1px solid transparent;
+	color: var(--dp-text);
+}
+
+.ui-multiselect-checkboxes label.ui-state-disabled {
+	color: var(--dp-text-muted);
+}
+
+.ui-multiselect-grouplabel {
+	border-bottom-color: var(--dp-border);
+	color: var(--dp-text);
 }
 
 .ui-widget {
@@ -2843,6 +3016,24 @@ td.center > table {
    Select2 4.x ships no jQuery UI theme, so these overrides reuse this
    theme's own jquery-ui.css/main.css colors (see .ui-widget-content /
    .ui-state-hover / .ui-state-active) to match its look and feel. */
+/* jQuery UI selectmenu (the language dropdown is the only non-select2
+   dropdown) - match this theme's select2 controls. .ui-corner-all squares
+   every corner with border-radius: 0 !important, so restore 6px with the
+   same flag. */
+.ui-selectmenu-button.ui-button,
+.ui-selectmenu-button.ui-button:hover {
+	background: var(--dp-panel);
+	border: 1px solid var(--dp-border);
+	border-radius: 6px !important;
+	color: var(--dp-text);
+}
+
+.ui-selectmenu-button.ui-button.ui-selectmenu-button-open {
+	background: var(--dp-panel-alt);
+	border-color: var(--dp-border);
+	color: var(--dp-text);
+}
+
 .select2-container--default .select2-selection--single,
 .select2-container--default .select2-selection--multiple {
 	border: 1px solid var(--dp-border);

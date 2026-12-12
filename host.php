@@ -208,7 +208,7 @@ function host_reindex() : void {
 	$start = microtime(true);
 
 	$host_id = gfrv('host_id');
-	shell_exec(cacti_escapeshellcmd((string) read_config_option('path_php_binary')) . ' -q ' . cacti_escapeshellarg(CACTI_PATH_CLI . '/poller_reindex_hosts.php') . ' --qid=all --id=' . $host_id);
+	shell_exec(cacti_escapeshellcmd((string) read_config_option('path_php_binary')) . ' -q ' . cacti_escapeshellarg(CACTI_PATH_CLI . '/poller_reindex_hosts.php') . ' --qid=all --id=' . cacti_escapeshellarg((string) $host_id));
 
 	$end = microtime(true);
 
@@ -220,7 +220,7 @@ function host_reindex() : void {
 		[$host_id]
 	);
 
-	raise_message('host_reindex', __esc('Device Reindex Completed in %0.2f seconds.  There were %d items updated.', $total_time, $items), MESSAGE_LEVEL_INFO);
+	raise_message('host_reindex', __('Device Reindex Completed in %0.2f seconds.  There were %d items updated.', $total_time, $items), MESSAGE_LEVEL_INFO);
 }
 
 function add_tree_names_to_actions_array() : void {
@@ -339,6 +339,8 @@ function form_actions() : void {
 
 	// if we are to save this form, instead of display it
 	if (isrv('selected_items')) {
+		csrf_require_post();
+
 		$selected_items = sanitize_unserialize_selected_items(gnrv('selected_items'));
 
 		if ($selected_items != false) {
@@ -347,13 +349,13 @@ function form_actions() : void {
 			} elseif (grv('drp_action') == '3') { // Disable Selected Devices
 				api_device_disable_devices($selected_items);
 			} elseif (grv('drp_action') == '4') { // change device options
-				ini_set('max_execution_time', '-1');
+				ini_set('max_execution_time', '0');
 
 				api_device_change_options($selected_items, $_POST);
 			} elseif (grv('drp_action') == '5') { // Clear Statistics for Selected Devices
 				api_device_clear_statistics($selected_items);
 			} elseif (grv('drp_action') == '7') { // sync to device template
-				ini_set('max_execution_time', '-1');
+				ini_set('max_execution_time', '0');
 
 				api_device_sync_device_templates($selected_items);
 			} elseif (grv('drp_action') == '8') { // place device on report
@@ -364,10 +366,10 @@ function form_actions() : void {
 						[grv('report_id')]
 					);
 
-					raise_message('reports_add_error', __esc('Unable to add some Devices to Report \'%s\'', $name), MESSAGE_LEVEL_WARN);
+					raise_message('reports_add_error', __('Unable to add some Devices to Report \'%s\'', $name), MESSAGE_LEVEL_WARN);
 				}
 			} elseif (grv('drp_action') == '1') { // delete
-				ini_set('max_execution_time', '-1');
+				ini_set('max_execution_time', '0');
 
 				if (!isrv('delete_type')) {
 					srv('delete_type', 2);
@@ -447,7 +449,18 @@ function form_actions() : void {
 				}
 			}
 
+			// a Stream Device moves itself to the Data Collector that receives its data
+			$stream_devices = api_device_count_stream($iarray);
+
+			if ($stream_devices > 0 && $stream_devices == cacti_sizeof($iarray)) {
+				unset($form_array['poller_id']);
+			}
+
 			ob_start();
+
+			if ($stream_devices > 0 && $stream_devices < cacti_sizeof($iarray)) {
+				print "<div class='textArea'><p>" . __('%d of the selected Devices are Stream Devices.  They keep their Data Collector, as a Stream Device moves itself to the Data Collector that receives its data.', $stream_devices) . '</p></div>';
+			}
 
 			draw_edit_form(
 				[
@@ -630,12 +643,17 @@ function host_export() : void {
 	header('Content-type: application/excel');
 	header('Content-Disposition: attachment; filename=cacti-devices-' . time() . '.csv');
 
-	if (cacti_sizeof($hosts)) {
-		$columns = array_keys($hosts[0]);
+	// the SNMP credentials of the devices are not part of the export
+	$credentials = ['snmp_community' => true, 'snmp_password' => true, 'snmp_priv_passphrase' => true];
 
-		is_resource($stdout) && fputcsv($stdout, $columns);
+	if (cacti_sizeof($hosts)) {
+		$columns = array_keys(array_diff_key($hosts[0], $credentials));
+
+		is_resource($stdout) && fputcsv($stdout, $columns, ',', '"', '\\');
 
 		foreach ($hosts as $h) {
+			$h = array_diff_key($h, $credentials);
+
 			// Flatten embedded newlines as the previous export format did, then
 			// prefix any leading character that a spreadsheet would treat as a
 			// formula so device data round-trips as literal text.
@@ -649,7 +667,7 @@ function host_export() : void {
 				$h[$hc] = $v;
 			}
 
-			is_resource($stdout) && fputcsv($stdout, $h);
+			is_resource($stdout) && fputcsv($stdout, $h, ',', '"', '\\');
 		}
 	}
 
@@ -858,34 +876,33 @@ function host_edit() : void {
 	$host = [];
 
 	if (grv('id') > 0) {
-		$host = db_fetch_row_prepared('SELECT *
+		$row = db_fetch_row_prepared('SELECT *
 			FROM host
 			WHERE id = ?',
 			[grv('id')]
 		);
 
+		// A failed lookup is a missing row.
+		$host = is_array($row) ? $row : [];
+
 		if (cacti_sizeof($host)) {
 			$header_label = __esc('Device [edit: %s]', $host['description']);
 		}
-	} else {
+	}
+
+	// An id that does not exist is treated as a new Device, like a request without an id.
+	if (!cacti_sizeof($host)) {
 		$host['id']          = 0;
 		$host['description'] = __('New Device');
 	}
 
-	if (cacti_sizeof($host)) {
-		$content  = "<div class='pingRow'>";
-		$content .= "<div id='ping_results'>" . __('Contacting Device') . "&nbsp;<i style='font-size:12px;' class='ti fa-spin ti-loader'></i></div>";
-		$content .= '</div>';
+	$content  = "<div class='pingRow'>";
+	$content .= "<div id='ping_results'>" . __('Contacting Device') . "&nbsp;<i style='font-size:12px;' class='ti fa-spin ti-loader'></i></div>";
+	$content .= '</div>';
 
-		$filters = create_host_edit_filter($host, $content);
+	$filters = create_host_edit_filter($host, $content);
 
-		$_SESSION['cur_device_id'] = grv('id');
-	} else {
-		$content = '';
-		$filters = create_host_edit_filter($host, $content);
-
-		$_SESSION['cur_device_id'] = 0;
-	}
+	$_SESSION['cur_device_id'] = $host['id'];
 
 	// create the page filter
 	$pageFilter = new CactiTableFilter($header_label, 'host.php', 'form_host', 'sess_host_edit', '', '', false);
@@ -902,8 +919,14 @@ function host_edit() : void {
 	}
 
 	// drop the legacy MD5/DES SNMPv3 algorithms from the pickers when disabled
-	$fields_host_edit['snmp_auth_protocol']['array'] = snmp_auth_protocol_options(isset($host['snmp_auth_protocol']) ? $host['snmp_auth_protocol'] : '');
-	$fields_host_edit['snmp_priv_protocol']['array'] = snmp_priv_protocol_options(isset($host['snmp_priv_protocol']) ? $host['snmp_priv_protocol'] : '');
+	$fields_host_edit['snmp_auth_protocol']['array'] = snmp_auth_protocol_options($host['snmp_auth_protocol'] ?? '');
+	$fields_host_edit['snmp_priv_protocol']['array'] = snmp_priv_protocol_options($host['snmp_priv_protocol'] ?? '');
+
+	// a Stream Device moves itself to the Data Collector that receives its data
+	if (!empty($host['id']) && $host['availability_method'] == AVAIL_STREAM) {
+		$fields_host_edit['poller_id']['sql']         = 'SELECT id, name FROM poller WHERE id = ' . intval($host['poller_id']);
+		$fields_host_edit['poller_id']['description'] = __('A Stream Device moves itself to the Data Collector whose Stream receiver gets its data, so it cannot be changed here.');
+	}
 
 	/* On a new Device the auth/priv defaults come from the global setting, which on
 	 * an upgraded install may still be a legacy MD5/DES value that was just dropped
@@ -1012,7 +1035,7 @@ function host_edit() : void {
 		?>
 		<tr class='odd'>
 			<td class='saveRow' colspan='3'>
-				<table>
+				<table role='presentation'>
 					<tr style='line-height:10px;'>
 						<td class='nowrap templateAdd' style='padding-right:15px;'>
 							<?php print __('Add Graph Template'); ?>
@@ -1041,12 +1064,12 @@ function host_edit() : void {
 					</div>
 					<div class='cactiTableButton'>
 						<span>
-							<a class='linkCopyDark cactiTableCopy ti ti-copy' id='copyToClipboard<?php print $dbg_copy_uid; ?>' title='<?php print __('Copy All Data to Clipboard'); ?>'></a>
-							<a id='dbghide' class='ti ti-trash' href='#' title='<?php print __('Remove Debug Output'); ?>'></a>
+							<a class='linkCopyDark cactiTableCopy ti ti-copy' id='copyToClipboard<?php print $dbg_copy_uid; ?>' title='<?php print __esc('Copy All Data to Clipboard'); ?>'></a>
+							<a id='dbghide' class='ti ti-trash' href='#' title='<?php print __esc('Remove Debug Output'); ?>'></a>
 						</span>
 					</div>
 				</div>
-				<table class='cactiTable' id='clipboardData<?php print $dbg_copy_uid; ?>'>
+				<table role='presentation' class='cactiTable' id='clipboardData<?php print $dbg_copy_uid; ?>'>
 					<tr class='tableRow'>
 						<td class='debug'>
 							<span><?php print debug_log_return('data_query'); ?></span>
@@ -1163,7 +1186,7 @@ function host_edit() : void {
 		?>
 		<tr class='odd'>
 			<td class='saveRow' colspan='6'>
-				<table style='width:20%'>
+				<table role='presentation' style='width:20%'>
 					<tr style='line-height:10px;'>
 						<td class='nowrap queryAdd' style='padding-right:15px;'>
 							<?php print __('Add Data Query'); ?>
@@ -1182,7 +1205,7 @@ function host_edit() : void {
 						</td>
 					</tr>
 				</table>
-				<a style='display:none;' id='dqtop'></a>
+				<div style='display:none;' id='dqtop'></div>
 			</td>
 		</tr>
 
@@ -1205,7 +1228,7 @@ function device_reindex_methods(array $item, array $host) : void {
 	$i = 0;
 
 	foreach ($reindex_types as $key => $type) {
-		if ($i == 0) {
+		if ($i === 0) {
 			print "<fieldset class='reindex_methods'>";
 		}
 		print "<input name='reindex_radio_" . $item['id'] . "' type='radio' data-device-id='" . $host['id'] . "' data-query-id='" . $item['id'] . "' data-reindex-method='" . $key . "' id='reindex_" . $item['id'] . '_' . $key . "'" . ($item['reindex_method'] == $key ? ' checked="checked"' : '') . ' />';
@@ -1315,7 +1338,7 @@ function device_javascript(bool $hasHost = true) : void {
 						applySkin();
 
 						$('#cdialog').dialog({
-							title: '<?php print __('Delete Item from Device Template'); ?>',
+							title: <?php print json_encode(__('Delete Item from Device Template')); ?>,
 							close: function () { $('.delete').blur(); $('.selectable').removeClass('selected'); },
 							minHeight: 80,
 							minWidth: 500
@@ -1482,7 +1505,7 @@ function device_javascript(bool $hasHost = true) : void {
 					hostInfoHeight = $('.hostInfoHeader').height();
 				});
 			} else {
-					$('#ping_results').html('<?php print __('Device Status will appear once created'); ?>');
+					$('#ping_results').html(<?php print json_encode(__esc('Device Status will appear once created')); ?>);
 			}
 		});
 
@@ -1762,7 +1785,7 @@ function host() : void {
 
 	html_header_sort_checkbox($display_text, grv('sort_column'), grv('sort_direction'), false);
 
-	if (sizeof($display_text) != $display_text_size && cacti_sizeof($hosts)) { // display_text changed
+	if (sizeof($display_text) !== $display_text_size && cacti_sizeof($hosts)) { // display_text changed
 		api_plugin_hook_function('device_table_replace', $hosts);
 	} elseif (cacti_sizeof($hosts)) {
 		foreach ($hosts as $host) {

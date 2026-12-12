@@ -263,18 +263,28 @@ function getQueryString(name) {
  * this preventing your backend server from becoming overloaded
  * usage: $("#yourid").delayKeyup(function(){ console.log('do something'); }, 500);
  *
- * @param name - the variable name to return
+ * @param callback  - the function to run once typing pauses
+ * @param ms        - the delay, at least 500ms (defaults to keyup_delay)
+ * @param namespace - optional event namespace; when given, a later call with the
+ *                    same namespace replaces this handler instead of adding one
  */
-$.fn.delayKeyup = function (callback, ms) {
+$.fn.delayKeyup = function (callback, ms, namespace) {
 	var timer = 0;
 	if (ms === undefined || ms < 500) {
 		ms = keyup_delay;
 	}
 
-	$(this).on('keyup', function () {
+	var handler = function () {
 		clearTimeout(timer);
 		timer = setTimeout(callback, ms);
-	});
+	};
+
+	if (namespace) {
+		$(this).rebind('keyup.' + namespace, handler);
+	} else {
+		$(this).on('keyup', handler);
+	}
+
 	return $(this);
 };
 
@@ -910,6 +920,12 @@ function applyTimespanFilterChange() {
 function cactiReturnTo(href) {
 	if (typeof href !== 'string' || href.trim() == '') {
 		href = document.referrer;
+
+		// document.referrer is whatever page linked into Cacti, possibly another
+		// site; only return to it when it is on this origin.
+		if (!cactiIsSameOrigin(href)) {
+			href = urlPath + 'index.php';
+		}
 	}
 
 	loadUrl({ url: href, force: true });
@@ -940,6 +956,8 @@ function setupSelectmenuScrollClose() {
  * that can't be set using a live attribute 'on()'
  */
 function applySkin() {
+	labelVisibleGraphActions();
+
 	pageName = basename($(location).attr('pathname'));
 
 	$('#messageContainer').remove();
@@ -953,7 +971,7 @@ function applySkin() {
 		theme = 'midwinter';
 
 		// debounce submits
-		$('form').on('submit', function () {
+		$('form').rebind('submit.cactiDebounce', function () {
 			$('input[type="submit"], button[type="submit"]').not('.import, .export').prop('disabled', true);
 		});
 	} else {
@@ -963,7 +981,7 @@ function applySkin() {
 		$('fieldset.reindex_methods').controlgroup();
 
 		// debounce submits
-		$('form').on('submit', function () {
+		$('form').rebind('submit.cactiDebounce', function () {
 			$('input[type="submit"], button[type="submit"]').not('.import, .export').button('disable');
 		});
 	}
@@ -1054,12 +1072,7 @@ function applySkin() {
 
 	$('i, a, th, td, img, input, label, select, button, .drillDown, .checkboxSlider')
 		.tooltip()
-		.on('focus', function () {
-			if ($(this).tooltip('instance')) {
-				$(this).tooltip('close');
-			}
-		})
-		.on('click', function () {
+		.rebind('focus.cactiTooltipClose click.cactiTooltipClose', function () {
 			if ($(this).tooltip('instance')) {
 				$(this).tooltip('close');
 			}
@@ -1106,7 +1119,7 @@ function applySkin() {
 				currentTarget: this
 			}));
 		})
-		.on('click.cactiTooltipPinDismiss', function (event) {
+		.on('click.cactiTooltipPin', function (event) {
 			var tooltipId, tooltip;
 
 			if (!pinnedTooltipElement || !pinnedTooltipElement.length) {
@@ -1124,13 +1137,13 @@ function applySkin() {
 
 			clearPinnedTooltip();
 		})
-		.on('keyup.cactiTooltipPinDismiss', function (event) {
+		.on('keyup.cactiTooltipPin', function (event) {
 			if (event.keyCode === $.ui.keyCode.ESCAPE) {
 				clearPinnedTooltip();
 			}
 		});
 
-	$(document).on('keyup keydown', function (event) {
+	$(document).rebind('keyup.cactiShift keydown.cactiShift', function (event) {
 		shiftPressed = event.shiftKey;
 	});
 
@@ -1145,14 +1158,16 @@ function applySkin() {
 		return dfd;
 	});
 
+	// applySkin() runs again after a handle:false post such as checkpass, so
+	// these must replace their own handler rather than add another one.
 	$('#password').delayKeyup(function () {
 		var url = window.location.href.split('?')[0] + '?action=checkpass';
 		checkPassword(url);
-	});
+	}, undefined, 'cactiCheckPass');
 
 	$('#password_confirm').delayKeyup(function () {
 		checkPasswordConfirm();
-	});
+	}, undefined, 'cactiCheckPassConfirm');
 
 	//keepWindowSize();
 
@@ -1295,7 +1310,7 @@ function applySkin() {
 			rendered.empty().append(label);
 		}
 
-		$select.on('select2:select select2:unselect change', updateSelect2CountLabel);
+		$select.rebind('select2:select.cactiCount select2:unselect.cactiCount change.cactiCount', updateSelect2CountLabel);
 
 		updateSelect2CountLabel();
 	});
@@ -1416,7 +1431,8 @@ function checkPasswordFinalize(options, data) {
 		data = passwordValid;
 	}
 
-	$('#pass').replaceWith('<div id="pass" style="float:left" class="fa ' + className + '" title="' + data + '"></div>');
+	// data is the server response; build the node so it stays an attribute value
+	$('#pass').replaceWith($('<div>', {id: 'pass', style: 'float:left', 'class': 'fa ' + className, title: cactiHtmlToText(data)}));
 	$('#password').tooltip();
 	checkPasswordConfirm();
 }
@@ -1493,8 +1509,9 @@ function raiseMessage(title, header, detail, level) {
 	var origSessionMessageSave  = sessionMessageSave;
 	var origSessionMessage      = sessionMessage;
 
-	sessionMessage.message = detail;
-	sessionMessage.level   = level;
+	// Display a message of its own; mutating the pending one would show it again
+	// once restored below, and it is null after any earlier display.
+	sessionMessage = {message: detail, level: level};
 
 	if (level == MESSAGE_LEVEL_ERROR) {
 		errorReasonTitle  = title;
@@ -1539,7 +1556,7 @@ function sessionNoticesDisplay() {
 			}
 
 			if (notice.title !== undefined) {
-				titLe = notice.tite;
+				title = notice.title;
 			}
 
 			if (notice.level !== undefined) {
@@ -1639,7 +1656,7 @@ function sessionMessageDisplay() {
 							sessionMessageTimer = null;
 						}
 						$('#btnSessionMessagePause').remove();
-						$('#btnSessionMessageOk').html('<span class="ui-button-text">' + sessionMessageOk + '</span>');
+						$('#btnSessionMessageOk').empty().append($('<span>').addClass('ui-button-text').text(sessionMessageOk));
 					}
 				},
 				'Ok': {
@@ -1658,13 +1675,11 @@ function sessionMessageDisplay() {
 			}
 		}
 
-		var returnStr = '<div id="messageContainer" style="display:none">' +
-			'<h4>' + header + '</h4>' +
-			'<p style="display:table-cell;overflow:auto"> ' + sessionMessage.message + '</p>' +
-			'</div>';
-
 		$('#messageContainer').remove();
-		$('body').append(returnStr);
+		$('<div>').attr('id', 'messageContainer').hide()
+			.append($('<h4>').text(header))
+			.append($('<p>').css({display: 'table-cell', overflow: 'auto'}).html(DOMPurify.sanitize(sessionMessage.message)))
+			.appendTo('body');
 
 		var messageWidth = $(window).width();
 		if (messageWidth > 600) {
@@ -1685,6 +1700,8 @@ function sessionMessageDisplay() {
 			buttons: sessionMessageButtons
 		});
 
+		$('#messageContainer').dialog('widget').addClass('cactiSessionMessageDialog');
+
 		sessionMessage = null;
 	}
 }
@@ -1692,12 +1709,12 @@ function sessionMessageDisplay() {
 function sessionMessageCountdown(time) {
 	var sessionMessageTimeLeft = (time / 1000);
 
-	$('#btnSessionMessageOk').html('<span class="ui-button-text">' + sessionMessageOk + ' (' + sessionMessageTimeLeft + ')</span>');
+	$('#btnSessionMessageOk').empty().append($('<span>').addClass('ui-button-text').text(sessionMessageOk + ' (' + sessionMessageTimeLeft + ')'));
 
 	sessionMessageTimer = setInterval(function () {
 		sessionMessageTimeLeft--;
 
-		$('#btnSessionMessageOk').html('<span class="ui-button-text">' + sessionMessageOk + ' (' + sessionMessageTimeLeft + ')</span>');
+		$('#btnSessionMessageOk').empty().append($('<span>').addClass('ui-button-text').text(sessionMessageOk + ' (' + sessionMessageTimeLeft + ')'));
 
 		if (sessionMessageTimeLeft <= 0) {
 			clearInterval(sessionMessageTimer);
@@ -1901,14 +1918,14 @@ function setGraphTabs() {
 		$('#tab-graphs').addClass('selected');
 
 		if (page.indexOf('action=tree') > 0) {
-			$('#preview, #listview, #treeview').removeClass('selected').prop('aria-selected', false);
-			$('#treeview').addClass('selected').prop('aria-selected', true);
+			$('#preview, #listview, #treeview').removeClass('selected').attr('aria-selected', 'false');
+			$('#treeview').addClass('selected').attr('aria-selected', 'true');
 		} else if (page.indexOf('action=list') > 0) {
-			$('#preview, #listview, #treeview').removeClass('selected').prop('aria-selected', false);
-			$('#listview').addClass('selected').prop('aria-selected', true);
+			$('#preview, #listview, #treeview').removeClass('selected').attr('aria-selected', 'false');
+			$('#listview').addClass('selected').attr('aria-selected', 'true');
 		} else if (page.indexOf('action=preview') > 0) {
-			$('#preview, #listview, #treeview').removeClass('selected').prop('aria-selected', false);
-			$('#preview').addClass('selected').prop('aria-selected', true);
+			$('#preview, #listview, #treeview').removeClass('selected').attr('aria-selected', 'false');
+			$('#preview').addClass('selected').attr('aria-selected', 'true');
 		}
 	}
 }
@@ -1939,7 +1956,7 @@ function setupResponsiveMenuAndTabs() {
 		}
 	});
 
-	$(window).on('orientationchange, fullscreenchange', function () {
+	$(window).rebind('orientationchange.cactiResponsive fullscreenchange.cactiResponsive', function () {
 		responsiveUI('force');
 	});
 }
@@ -2837,6 +2854,37 @@ function loadPageNoHeader(href, scroll, force) {
 	});
 }
 
+/**
+ * cactiIsSameOrigin - Returns true when href resolves to the origin of the
+ * current page.
+ *
+ * @param href - an absolute or page-relative URL
+ */
+function cactiIsSameOrigin(href) {
+	try {
+		return new URL(href, window.location.href).origin === window.location.origin;
+	} catch (error) {
+		return false;
+	}
+}
+
+/**
+ * cactiHtmlToText - Returns the visible text of an HTML string. The string is
+ * parsed into an inert document, so no script or handler in it runs, and
+ * script and style elements are dropped so their source is not shown.
+ *
+ * @param html - the markup to convert
+ */
+function cactiHtmlToText(html) {
+	var body = new DOMParser().parseFromString(String(html), 'text/html').body;
+
+	body.querySelectorAll('script, style').forEach(function (node) {
+		node.remove();
+	});
+
+	return body.textContent;
+}
+
 function cactiPreparePostRequest(href, postData) {
 	var target = new URL(href, window.location.href);
 
@@ -2912,7 +2960,42 @@ function cactiIsPostActionUrl(href) {
 		"clear_logfile",
 		"purge_logfile",
 		"purge_data_source_statistics",
-		"rebuild_snmpagent_cache"
+		"rebuild_snmpagent_cache",
+		"purge_snmpagent_events"
+	],
+	"auth_profile.php": [
+		"logout_everywhere",
+		"clear_user_settings",
+		"reset_default"
+	],
+	"automation_templates.php": [
+		"item_movedown",
+		"item_moveup",
+		"movedown",
+		"moveup",
+		"ajax_dnd",
+		"graph_dnd",
+		"tree_dnd",
+		"exitonchange",
+		"item_add_agr",
+		"item_add_atr",
+		"item_add_ttr",
+		"item_remove_agr",
+		"item_remove_atr",
+		"item_remove_ttr"
+	],
+	"data_debug.php": [
+		"run_repair",
+		"run_debug",
+		"purge",
+		"runall"
+	],
+	"graph_templates.php": [
+		"ajax_dnd",
+		"input_remove"
+	],
+	"graphs.php": [
+		"ajax_dnd"
 	],
 	"tree.php": [
 		"sortasc",
@@ -2928,9 +3011,14 @@ function cactiIsPostActionUrl(href) {
 		"ajax_dnd"
 	],
 	"reports.php": [
+		"save",
+		"actions",
 		"send",
 		"remove_history",
-		"ajax_dnd"
+		"ajax_dnd",
+		"item_moveup",
+		"item_movedown",
+		"item_remove"
 	],
 	"plugins.php": [
 		"load",
@@ -2970,6 +3058,13 @@ function cactiIsPostActionUrl(href) {
 }
 
 function loadUrl(options) {
+	// Page loads replace #main with the response, so never request another
+	// origin. Refuse before anything else so a refused load changes nothing.
+	if (!cactiIsSameOrigin(options && typeof options.url == 'string' ? options.url : '')) {
+		console.warn('loadUrl: refusing a URL on another origin');
+		return false;
+	}
+
 	setCactiTabCookie();
 
 	clearAllTimeouts();
@@ -3049,6 +3144,13 @@ function loadUrl(options) {
 }
 
 function postUrl(options, data) {
+	// Callers put the CSRF token in data, so it must only go to this origin.
+	// Refuse before anything else so a refused post changes nothing.
+	if (!cactiIsSameOrigin(options && typeof options.url == 'string' ? options.url : '')) {
+		console.warn('postUrl: refusing a URL on another origin');
+		return $.Deferred().reject().promise();
+	}
+
 	setCactiTabCookie();
 
 	statePushed = false;
@@ -3060,6 +3162,7 @@ function postUrl(options, data) {
 	}
 
 	options = sanitizeAjaxOptions(options);
+
 	if (options.funcStart != '') {
 		window[options.funcStart](options);
 	}
@@ -3174,6 +3277,13 @@ function handleAjaxResponse(html, options) {
 	options = sanitizeAjaxOptions(options);
 
 	if (!options.json || options.json == false) {
+		// Full-page fragments are executable application responses, so only
+		// accept them from this Cacti origin before parsing any markup.
+		try {
+			if (new URL(options.url, window.location.href).origin !== window.location.origin) return false;
+		} catch (error) {
+			return false;
+		}
 		if (html.indexOf('cactiAuthArea') > 0) {
 			document.location = 'index.php';
 		}
@@ -3199,7 +3309,7 @@ function handleAjaxResponse(html, options) {
 				var htmlContent = findElement(htmlObject, elementId).html();
 
 				$('title').text(htmlTitle);
-				$('#breadcrumbs').html(breadCrumbs);
+				$('#breadcrumbs').html(DOMPurify.sanitize(breadCrumbs || ''));
 
 				myTitle = htmlTitle;
 			}
@@ -3224,6 +3334,9 @@ function handleAjaxResponse(html, options) {
 					const content = $(elementId);
 					content.data('cactiContentVersion', (content.data('cactiContentVersion') || 0) + 1);
 					$(elementId).hide().empty().hide();
+					// Full Cacti pages contain nonce-bearing initialization scripts. Keep
+					// this authenticated server-rendered page contract; PHP renderers must
+					// escape dynamic values. Data-only fragments use DOMPurify or DOM nodes.
 					$(elementId).html(htmlContent);
 					$(elementId).show();
 				}
@@ -3317,13 +3430,20 @@ function getPresentHTTPErrorOrRedirect(data, url) {
 				errorText = dataText;
 			}
 
-			var returnStr = '<div id="httperror" style="display:none">' +
-				'<h4>' + errorOnPage + '</h4><hr>' +
-				'<div style="padding-bottom: 5px;"><div style="display:table-cell;width:75px"><b>' + errorNumberPrefix + '</b></div> ' +
-				'<div style="display:table-cell"> ' + errorStr + ' ' + errorSub + '</div></div>' +
-				'<div><div style="display:table-cell;width:75px"><b>' + errorReasonPrefix + '</b></div> ' +
-				'<div style="display:table-cell"> ' + errorText + '</div></div>' +
-				'</div></div>';
+			// The response body is not trusted markup: show it as text only. The
+			// labels are HTML-escaped translations, so they keep .html().
+			var returnObj = $('<div>', {id: 'httperror', style: 'display:none'})
+				.append($('<h4>').html(errorOnPage), $('<hr>'))
+				.append($('<div>', {style: 'padding-bottom: 5px;'}).append(
+					$('<div>', {style: 'display:table-cell;width:75px'}).append($('<b>').html(errorNumberPrefix)),
+					' ',
+					$('<div>', {style: 'display:table-cell'}).text(' ' + errorStr + ' ' + cactiHtmlToText(errorSub))
+				))
+				.append($('<div>').append(
+					$('<div>', {style: 'display:table-cell;width:75px'}).append($('<b>').html(errorReasonPrefix)),
+					' ',
+					$('<div>', {style: 'display:table-cell'}).text(' ' + cactiHtmlToText(errorText))
+				));
 
 			var messageWidth = $(window).width();
 			if (messageWidth > 400) {
@@ -3333,7 +3453,7 @@ function getPresentHTTPErrorOrRedirect(data, url) {
 			}
 
 			$('#httperror').remove();
-			$('body').append(returnStr);
+			$('body').append(returnObj);
 			$('#httperror').dialog({
 				resizable: false,
 				height: 'auto',
@@ -3586,7 +3706,7 @@ function setupSpecialKeys() {
  * every time a page is regenerated
  */
 function setupSortable() {
-	$('th.sortable').on('click', function (e) {
+	$('th.sortable').rebind('click.cactiSort', function (e) {
 		document.getSelection().removeAllRanges();
 
 		var $target = $(e.target);
@@ -3624,7 +3744,7 @@ function shouldCaptureClick(event) {
 }
 
 function setupBreadcrumbs() {
-	$('#breadcrumbs > li > a').on('click', function (event) {
+	$('#breadcrumbs > li > a').rebind('click.cactiBreadcrumb', function (event) {
 		if (!shouldCaptureClick(event))
 			return
 
@@ -4786,28 +4906,51 @@ function removeSpikes(method, dryrun, local_graph_id) {
 
 	closeDateFilters();
 
-	var href = urlPath + 'spikekill.php' +
-		'?method=' + method +
-		(dryrun ? '&dryrun=true':'') +
-		'&local_graph_id=' + local_graph_id +
-		'&outlier-start='  + graph_start +
-		'&outlier-end='    + graph_end;
+	var postData = {
+		method: method,
+		local_graph_id: local_graph_id,
+		'outlier-start': graph_start,
+		'outlier-end': graph_end,
+		__csrf_magic: csrfMagicToken
+	};
+	if (dryrun) {
+		postData.dryrun = true;
+	}
 
-	$.getJSON(href)
+	$.post(urlPath + 'spikekill.php', postData, null, 'json')
 		.done(function(data) {
-			checkForRedirects(data, href);
+			checkForRedirects(data);
 
 			redrawGraph(local_graph_id);
 
 			$('#spikeresults').remove();
-			$('body').append('<div id="spikeresults" style="overflow-y:scroll;" title="' + spikeKillResults + '"></div>');
-			$('#spikeresults').html(data.results);
+			$('body').append($('<div>').attr({id: 'spikeresults', title: spikeKillResults}).css('overflow-y', 'scroll'));
+			$('#spikeresults').html(DOMPurify.sanitize(data.results));
 			$('#spikeresults').dialog({ width:1100, maxHeight: 600 });
 		})
 		.fail(function(data) {
 			getPresentHTTPError(data);
 		}
 	);
+}
+
+// Graph JSON is data: set attributes on one image instead of parsing HTML.
+function cactiGraphImage(data, rawData) {
+	const image = $('<img>').attr({
+		class: 'graphimage', id: 'graph_' + data.local_graph_id,
+		src: 'data:image/' + data.type + ';base64,' + data.image,
+		rra_id: data.rra_id, graph_type: data.type, graph_id: data.local_graph_id,
+		graph_start: data.graph_start, graph_end: data.graph_end,
+		graph_left: data.graph_left, graph_top: data.graph_top,
+		graph_width: data.graph_width, graph_height: data.graph_height,
+		width: data.image_width, height: data.image_height,
+		image_width: data.image_width, image_height: data.image_height,
+		canvas_top: data.graph_top, canvas_left: data.graph_left,
+		canvas_width: data.graph_width, canvas_height: data.graph_height,
+		value_min: data.value_min, value_max: data.value_max
+	});
+	if (rawData !== undefined) image.attr('data-raw', rawData);
+	return image;
 }
 
 function redrawGraph(graph_id) {
@@ -4860,29 +5003,7 @@ function redrawGraph(graph_id) {
 				data.graph_left = Number.parseInt(data.graph_left * ratio);
 			}
 
-			$('#wrapper_' + data.local_graph_id).empty().html(
-				"<img class='graphimage' id='graph_" + data.local_graph_id + "'" +
-				" src='data:image/" + data.type + ";base64," + data.image + "'" +
-				" rra_id='" + data.rra_id + "'" +
-				" graph_type='" + data.type + "'" +
-				" graph_id='" + data.local_graph_id + "'" +
-				" graph_start='" + data.graph_start + "'" +
-				" graph_end='" + data.graph_end + "'" +
-				" graph_left='" + data.graph_left + "'" +
-				" graph_top='" + data.graph_top + "'" +
-				" graph_width='" + data.graph_width + "'" +
-				" graph_height='" + data.graph_height + "'" +
-				" width='" + data.image_width + "'" +
-				" height='" + data.image_height + "'" +
-				" image_width='" + data.image_width + "'" +
-				" image_height='" + data.image_height + "'" +
-				" canvas_top='" + data.graph_top + "'" +
-				" canvas_left='" + data.graph_left + "'" +
-				" canvas_width='" + data.graph_width + "'" +
-				" canvas_height='" + data.graph_height + "'" +
-				" value_min='" + data.value_min + "'" +
-				" value_max='" + data.value_max + "'>"
-			);
+			$('#wrapper_' + data.local_graph_id).empty().append(cactiGraphImage(data));
 
 			$('#graph_' + data.local_graph_id).zoom({
 				inputfieldStartTime: 'date1',
@@ -4913,22 +5034,40 @@ function refreshGraphs() {
 	});
 }
 
+function labelVisibleGraphActions() {
+	// Visible icons keep their tooltips and also expose names to assistive technology.
+	$('.graphDrillDownAlways .iconWrapper a').each(function () {
+		var link = $(this);
+		var currentLabel = link.attr('aria-label');
+		var generatedLabel = link.attr('data-graph-action-label');
+		if (currentLabel && currentLabel !== generatedLabel) {
+			return;
+		}
+		var label = link.attr('title') || link.find('i[title], img[title]').first().attr('title');
+		if (label) {
+			link.attr('aria-label', label);
+			link.attr('data-graph-action-label', label);
+		}
+	});
+}
+
 function initGraphDrilldown() {
 	// Common graph drilldown behaviour for every theme (styled in graph_drilldown.css).
 	// A hamburger glyph over the graph's top-right toggles the action icons; they
 	// close on a second click, on moving off the graph image, or on an outside click.
 	$(document).off('.graphdd');
 
-	function closeGraphDrilldown(container) {
-		container.removeClass('open');
-		container.closest('.graphWrapperOuter').removeClass('graphDrillActive');
-		container.find('.graphDrillDownMenu').attr('aria-expanded', 'false');
+	labelVisibleGraphActions();
 
-		// Close an open SpikeKill submenu so it is not orphaned with the strip.
-		if (typeof spikeKillClose == 'function') {
-			spikeKillClose();
+	$(document).on('keydown.graphdd', function (event) {
+		if (event.keyCode == 27 && typeof spikeKillClose == 'function' && typeof spikeKillAnchor != 'undefined' && spikeKillAnchor) {
+			var anchor = $(spikeKillAnchor);
+			if (anchor.closest('.graphDrillDownAlways').length) {
+				spikeKillClose();
+				anchor.trigger('focus');
+			}
 		}
-	}
+	});
 
 	// Turn the icon strip into a labelled menu the first time a graph's strip is
 	// opened: each action becomes a row of its glyph followed by the text taken
@@ -4953,7 +5092,7 @@ function initGraphDrilldown() {
 			if (glyph.length == 0) {
 				glyph = link.find('i[title]').first();
 			}
-			var label = glyph.attr('title') || link.attr('title') || $.trim(link.text());
+			var label = glyph.attr('title') || link.attr('title') || String(link.text()).trim();
 
 			if (label != '' && link.find('.iconLabel').length == 0) {
 				// The visible label replaces the tooltip, so strip the title from the
@@ -5007,7 +5146,18 @@ function initGraphDrilldown() {
 	}
 
 	function graphDrilldownStillHovered(toggle) {
-		return toggle.is(':hover') || toggle.closest('.graphWrapperOuter').find('.graphimage').is(':hover');
+		// A pending close timer can run after the graph area has been reloaded
+		// (Details/Time View), leaving the toggle or its image detached.  Use the
+		// native Element.matches(':hover') instead of jQuery's :hover, which
+		// delegates to Sizzle for a node outside the document and throws
+		// "unsupported pseudo: hover"; a detached node is treated as not hovered.
+		function hovered($el) {
+			var node = $el && $el.length ? $el[0] : null;
+
+			return node != null && node.isConnected && node.matches(':hover');
+		}
+
+		return hovered(toggle) || hovered(toggle.closest('.graphWrapperOuter').find('.graphimage'));
 	}
 
 	function graphDrilldownHide(toggle) {
@@ -5077,6 +5227,22 @@ function initGraphDrilldown() {
 	});
 }
 
+function closeGraphDrilldown(container) {
+	// Return focus before hiding the action that currently owns it.
+	if (container.find('.iconWrapper :focus').length > 0) {
+		container.find('.graphDrillDownMenu').trigger('focus');
+	}
+
+	container.removeClass('open');
+	container.closest('.graphWrapperOuter').removeClass('graphDrillActive');
+	container.find('.graphDrillDownMenu').attr('aria-expanded', 'false');
+
+	// Close an open SpikeKill submenu so it is not orphaned with the strip.
+	if (typeof spikeKillClose == 'function') {
+		spikeKillClose();
+	}
+}
+
 function initializeGraphs(disable_cache) {
 	disable_cache = (disable_cache === undefined) ? false : true;
 
@@ -5087,7 +5253,7 @@ function initializeGraphs(disable_cache) {
 
 		var tree = $('#navigation').length ? true:false;
 
-		$(this).attr('href', urlPath + pageName + 'action=view' + (tree ? '-tree':'-preview') + '&local_graph_id=' + graph_id);
+		$(this).attr('href', urlPath + pageName + '?action=view' + (tree ? '-tree':'-preview') + '&local_graph_id=' + graph_id);
 
 		$(this).rebind('click', function (event) {
 			if (!shouldCaptureClick(event))
@@ -5225,30 +5391,7 @@ function initializeGraphs(disable_cache) {
 				if(data.meta !== undefined) raw_data_compressed.meta = data.meta;
 				raw_data_compressed = lzjs.compressToBase64(JSON.stringify(raw_data_compressed));
 
-				$(wrapper_id).empty().html(
-					"<img class='graphimage' id='graph_" + data.local_graph_id + "'" +
-					" src='data:image/" + data.type + ";base64," + data.image + "'" +
-					" data-raw='" + raw_data_compressed + "'" +
-					" rra_id='" + data.rra_id + "'" +
-					" graph_type='" + data.type + "'" +
-					" graph_id='" + data.local_graph_id + "'" +
-					" graph_start='" + data.graph_start + "'" +
-					" graph_end='" + data.graph_end + "'" +
-					" graph_left='" + data.graph_left + "'" +
-					" graph_top='" + data.graph_top + "'" +
-					" graph_width='" + data.graph_width + "'" +
-					" graph_height='" + data.graph_height + "'" +
-					" width='" + data.image_width + "'" +
-					" height='" + data.image_height + "'" +
-					" image_width='" + data.image_width + "'" +
-					" image_height='" + data.image_height + "'" +
-					" canvas_top='" + data.graph_top + "'" +
-					" canvas_left='" + data.graph_left + "'" +
-					" canvas_width='" + data.graph_width + "'" +
-					" canvas_height='" + data.graph_height + "'" +
-					" value_min='" + data.value_min + "'" +
-					" value_max='" + data.value_max + "'>"
-				);
+				$(wrapper_id).empty().append(cactiGraphImage(data, raw_data_compressed));
 
 				var graph_id = '#graph_' + data.local_graph_id;
 				if (rra_id > 0) {
@@ -5263,6 +5406,7 @@ function initializeGraphs(disable_cache) {
 
 				if (typeof realtimeArray != 'undefined') {
 					realtimeArray[data.local_graph_id] = false;
+					setRealtimeLabel(data.local_graph_id, false);
 				}
 
 				if (!--numGraphs) {
@@ -5334,9 +5478,10 @@ function initializeGraphs(disable_cache) {
 
 			if (realtimeArray[graph_id]) {
 				$('#wrapper_' + graph_id).html(keepRealtime[graph_id]).trigger('change');
-				$(this).html("<i class='drillDown ti ti-chart-area-line-filled realTime' title='" + realtimeClickOn + "'></i>");
+				setRealtimeLabel(graph_id, false);
+				labelVisibleGraphActions();
 
-				$('graph_id' + graph_id).tooltip().zoom({
+				$('#graph_' + graph_id).tooltip().zoom({
 					inputfieldStartTime: 'date1',
 					inputfieldEndTime: 'date2',
 					serverTimeOffset: timeOffset
@@ -5346,12 +5491,14 @@ function initializeGraphs(disable_cache) {
 				setFilters();
 			} else {
 				keepRealtime[graph_id] = $('#wrapper_' + graph_id).html();
-				$(this).html("<i style='text-align:center;padding:0px;' title='" + realtimeClickOff + "' class='drillDown ti ti-loader-2 icon-rotate'></i>");
-				$(this).find('i').tooltip();
+				setRealtimeLabel(graph_id, true);
+				labelVisibleGraphActions();
 				realtimeArray[graph_id] = true;
 				setFilters();
 				realtimeGrapher();
 			}
+
+			closeGraphDrilldown($(this).closest('.graphDrillDownToggle'));
 		});
 	});
 }
@@ -5784,6 +5931,7 @@ var snmp_auth_protocol = '';
 var snmp_priv_protocol = '';
 var snmp_priv_passphrase = '';
 var snmp_security_initialized = false;
+var snmp_updating = false;
 
 function storeSNMPSecurity() {
 	if ($('#snmp_version').val() == '3') {
@@ -5846,7 +5994,24 @@ function setSNMPSecurity() {
 	}
 }
 
+/* The select2 refresh at the end of setSNMP() dispatches a change event, and the
+ * inline onchange of the security level and protocol selects calls setSNMP()
+ * again. Ignore that nested call so the function does not recurse. */
 function setSNMP() {
+	if (snmp_updating) {
+		return;
+	}
+
+	snmp_updating = true;
+
+	try {
+		updateSNMPFields();
+	} finally {
+		snmp_updating = false;
+	}
+}
+
+function updateSNMPFields() {
 	var snmp_version = $('#snmp_version').val();
 
 	storeSNMPSecurity();

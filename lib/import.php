@@ -22,6 +22,13 @@
  +-------------------------------------------------------------------------+
 */
 
+// RSA-512 has been factored in public and RSA-1024 is within reach of a well
+// funded attacker, so a signature made with either says nothing about who
+// built the Package.  1.2.x enforces the same floor (GHSA-8w9r-xmpr-5q3v).
+if (!defined('IMPORT_PACKAGE_KEY_MIN_BITS')) {
+	define('IMPORT_PACKAGE_KEY_MIN_BITS', 2048);
+}
+
 function import_xml_data(string &$xml_data, bool $import_as_new, int $profile_id,
 	bool $remove_orphans = false, bool $replace_svalues = false, array $import_hashes = []) : mixed {
 	global $hash_type_codes, $cacti_version_codes, $ignorable_hashes, $preview_only;
@@ -268,16 +275,34 @@ function import_xml_data(string &$xml_data, bool $import_as_new, int $profile_id
 
 						break;
 					case 'host_template':
-						$hash_cache += xml_to_host_template($dep_hash_cache[$type][$i]['hash'], $hash_array, $hash_cache, $host_template_data);
+						$cache_add = xml_to_host_template($dep_hash_cache[$type][$i]['hash'], $hash_array, $hash_cache, $host_template_data);
+
+						if ($cache_add === false) {
+							return false;
+						}
+
+						$hash_cache += $cache_add;
 
 						break;
 					case 'data_input_method':
-						$hash_cache += xml_to_data_input_method($dep_hash_cache[$type][$i]['hash'], $hash_array, $hash_cache);
+						$cache_add = xml_to_data_input_method($dep_hash_cache[$type][$i]['hash'], $hash_array, $hash_cache);
+
+						if ($cache_add === false) {
+							return false;
+						}
+
+						$hash_cache += $cache_add;
 						$repair++;
 
 						break;
 					case 'data_query':
-						$hash_cache += xml_to_data_query($dep_hash_cache[$type][$i]['hash'], $hash_array, $hash_cache, $files, $replace_svalues);
+						$cache_add = xml_to_data_query($dep_hash_cache[$type][$i]['hash'], $hash_array, $hash_cache, $files, $replace_svalues);
+
+						if ($cache_add === false) {
+							return false;
+						}
+
+						$hash_cache += $cache_add;
 
 						break;
 					case 'gprint_preset':
@@ -293,7 +318,13 @@ function import_xml_data(string &$xml_data, bool $import_as_new, int $profile_id
 
 						break;
 					case 'vdef':
-						$hash_cache += xml_to_vdef($dep_hash_cache[$type][$i]['hash'], $hash_array, $hash_cache);
+						$cache_add = xml_to_vdef($dep_hash_cache[$type][$i]['hash'], $hash_array, $hash_cache);
+
+						if ($cache_add === false) {
+							return false;
+						}
+
+						$hash_cache += $cache_add;
 
 						break;
 					case 'data_source_profile':
@@ -343,33 +374,132 @@ function import_xml_data(string &$xml_data, bool $import_as_new, int $profile_id
 }
 
 function is_cacti_public_key(string $public_key) : bool {
-	$public_key = trim($public_key);
-	$keys[]     = get_public_key_sha1();
-	$keys[]     = get_public_key_sha256();
-
-	foreach ($keys as $key) {
-		if ($public_key === $key) {
-			return true;
-		}
-	}
-
-	return false;
+	// Only the 2048-bit key is trusted.  The legacy 512-bit key returned by
+	// get_public_key() can be factored, so matching it proves nothing.
+	return trim($public_key) === get_public_key_sha256();
 }
 
+/**
+ * import_public_key_meets_minimum - Report whether a key is strong enough to
+ * verify a Package against, or to be stored as a trusted signer.
+ *
+ * @param string $public_key The PEM encoded public key
+ *
+ * @return bool True for an RSA key of at least IMPORT_PACKAGE_KEY_MIN_BITS
+ */
+function import_public_key_meets_minimum(string $public_key) : bool {
+	$pkey = openssl_pkey_get_public($public_key);
+
+	if ($pkey === false) {
+		cacti_log('SECURITY: Package rejected - public key is invalid or unparseable', false, 'IMPORT');
+
+		return false;
+	}
+
+	$details = openssl_pkey_get_details($pkey);
+
+	// The floor is defined in RSA modulus bits, which do not compare with the
+	// bit size of any other key type.
+	if ($details === false || $details['type'] !== OPENSSL_KEYTYPE_RSA) {
+		cacti_log('SECURITY: Package rejected - signing key is not an RSA key', false, 'IMPORT');
+
+		return false;
+	}
+
+	if ($details['bits'] < IMPORT_PACKAGE_KEY_MIN_BITS) {
+		cacti_log('SECURITY: Package rejected - signing key is ' . $details['bits'] . ' bits (minimum ' . IMPORT_PACKAGE_KEY_MIN_BITS . ' required)', false, 'IMPORT');
+
+		return false;
+	}
+
+	return true;
+}
+
+/**
+ * get_public_key_sha1 - The legacy 512-bit Cacti key.  It is no longer
+ * trusted, and the key floor refuses it wherever it is still compared.
+ *
+ * @return string The legacy PEM encoded public key
+ */
 function get_public_key_sha1() : string {
 	return get_public_key();
 }
 
 function get_public_key_sha256() : string {
-	$public_key = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApH0rQ6cEYMCeHh5b7zCw\n5Mxzrj5N6PNW4NJE6YvjpzR40SE/B+vGnwpQZB+bmAVPJcn7TgUf5+ZnPoLL7BNn\nfFhDOREzQYhcTGTxTFQ/AD/DdgzyALdWsV14mwkaxKchnY3XZY1Jg/tm+AFOBrEX\n3Oa4pkOf7+V2HXVhbMhWrsoW5/tI8AQBQtzadqxXDGMpwlwKb6QNlUPk1slQFn3e\nk9rpWgq/84OxsJs2MVFyo/Nh6ehu8cE7OYHOJ/1qQ+8w99ro+zllwLqStY3/Z3Bl\nQmGcllo3/LfnWc10aqdtpFOxWcJwzkQ1vvjzAuWYPmW/fNbft3+pRuS7sa2jj/oN\nvQIDAQAB\n-----END PUBLIC KEY-----";
-
-	return $public_key;
+	return "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApH0rQ6cEYMCeHh5b7zCw\n5Mxzrj5N6PNW4NJE6YvjpzR40SE/B+vGnwpQZB+bmAVPJcn7TgUf5+ZnPoLL7BNn\nfFhDOREzQYhcTGTxTFQ/AD/DdgzyALdWsV14mwkaxKchnY3XZY1Jg/tm+AFOBrEX\n3Oa4pkOf7+V2HXVhbMhWrsoW5/tI8AQBQtzadqxXDGMpwlwKb6QNlUPk1slQFn3e\nk9rpWgq/84OxsJs2MVFyo/Nh6ehu8cE7OYHOJ/1qQ+8w99ro+zllwLqStY3/Z3Bl\nQmGcllo3/LfnWc10aqdtpFOxWcJwzkQ1vvjzAuWYPmW/fNbft3+pRuS7sa2jj/oN\nvQIDAQAB\n-----END PUBLIC KEY-----";
 }
 
+/**
+ * get_public_key - The legacy 512-bit Cacti key.  It still names the signer of
+ * a Package that carries no key of its own, so such a Package reaches the key
+ * floor and is refused there with a reason, but it is never trusted.
+ *
+ * @return string The legacy PEM encoded public key
+ */
 function get_public_key() : string {
-	$public_key = "-----BEGIN PUBLIC KEY-----\nMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAMbPpuQfwmg93oOGjdLKrAqwEPwvvNjC\nbk2YZiDglh8lQJxNQI9glG1Z/ptvqprFO3iSx9rTP4vzZ0Ek2+EMYTMCAwEAAQ==\n-----END PUBLIC KEY-----";
+	return "-----BEGIN PUBLIC KEY-----\nMFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAMbPpuQfwmg93oOGjdLKrAqwEPwvvNjC\nbk2YZiDglh8lQJxNQI9glG1Z/ptvqprFO3iSx9rTP4vzZ0Ek2+EMYTMCAwEAAQ==\n-----END PUBLIC KEY-----";
+}
 
-	return $public_key;
+/**
+ * Check that a file name read from a Package repository manifest names a file
+ * directly inside the repository.
+ *
+ * @param string $filename The file name from the manifest.
+ *
+ * @return bool True when the name has no directory part and is not hidden.
+ */
+function package_repo_filename_valid(string $filename) : bool {
+	return $filename !== ''
+		&& $filename[0] !== '.'
+		&& !str_contains($filename, "\0")
+		&& !str_contains($filename, '\\')
+		&& basename($filename) === $filename;
+}
+
+/**
+ * The largest decompressed Package, in bytes, that the import reads.  A
+ * Package holds templates and their scripts, which are far smaller.
+ */
+function import_package_max_bytes() : int {
+	return 64 * 1024 * 1024;
+}
+
+/**
+ * Check that a Package decompresses to no more than the limit, reading it in
+ * chunks so an oversized Package never has to fit in memory.
+ *
+ * @param string   $xmlfile The Package file.
+ * @param int|null $limit   The limit in bytes, import_package_max_bytes() when null.
+ *
+ * @return bool True when the file is readable and within the limit.
+ */
+function import_package_within_size_limit(string $xmlfile, ?int $limit = null) : bool {
+	$limit ??= import_package_max_bytes();
+
+	$f = (is_file($xmlfile) && is_readable($xmlfile) ? gzopen($xmlfile, 'rb') : false);
+
+	if ($f === false) {
+		return false;
+	}
+
+	$total = 0;
+
+	// gzread() returns false or an empty string on a damaged stream, so
+	// either ends the read and fails the check.
+	do {
+		$chunk  = gzread($f, 1048576);
+		$total += strlen((string) $chunk);
+	} while ($chunk != '' && $total <= $limit);
+
+	$ok = ($chunk !== false && gzeof($f) && $total <= $limit);
+
+	gzclose($f);
+
+	if (!$ok) {
+		cacti_log('WARNING: Package ' . $xmlfile . ' is damaged or decompresses past ' . $limit . ' bytes', false, 'IMPORT');
+	}
+
+	return $ok;
 }
 
 function import_package_get_public_key(string $xmlfile) : string {
@@ -393,6 +523,12 @@ function import_package_get_name(string $xmlfile) : string {
 }
 
 function import_package_get_details(string $xmlfile) : array {
+	// An unreadable Package names no key, rather than falling back to the
+	// Cacti key below.
+	if (!import_package_within_size_limit($xmlfile)) {
+		return ['public_key' => ''];
+	}
+
 	$filename = "compress.zlib://$xmlfile";
 
 	$return = [];
@@ -455,13 +591,19 @@ function import_validate_signature(string $xmlfile) : bool {
 	// accepted Package carried.
 	$public_key = trim($info['pubkey']);
 
+	// A weak key is not trusted, whether it is built in or was accepted
+	// before the floor existed.
+	if (!import_public_key_meets_minimum($public_key)) {
+		return false;
+	}
+
 	// Cacti public key first
 	if (is_cacti_public_key($public_key)) {
 		return true;
 	}
 
 	// Other trusted keys next
-	$keys = array_map('trim', array_rekey(
+	$keys = array_map(trim(...), array_rekey(
 		db_fetch_assoc('SELECT public_key FROM package_public_keys'),
 		'public_key', 'public_key'
 	));
@@ -470,7 +612,7 @@ function import_validate_signature(string $xmlfile) : bool {
 }
 
 function import_get_package_info(string $xmlfile) : mixed {
-	if (!file_exists($xmlfile)) {
+	if (!file_exists($xmlfile) || !import_package_within_size_limit($xmlfile)) {
 		return false;
 	}
 
@@ -527,6 +669,10 @@ function import_get_package_info(string $xmlfile) : mixed {
 }
 
 function import_read_package_data(string $xmlfile, string &$public_key, bool $preview = false) : mixed {
+	if (!import_package_within_size_limit($xmlfile)) {
+		return false;
+	}
+
 	$public_key = import_package_get_public_key($xmlfile);
 
 	$filename = "compress.zlib://$xmlfile";
@@ -548,7 +694,7 @@ function import_read_package_data(string $xmlfile, string &$public_key, bool $pr
 		while (!feof($f)) {
 			$x = fgets($f);
 
-			if (strlen((string) $x) == 0) {
+			if (strlen((string) $x) === 0) {
 				cacti_log('FATAL: Unable to read Cacti Package ' . $filename, true, 'IMPORT', POLLER_VERBOSITY_LOW);
 				fclose($f);
 
@@ -569,6 +715,11 @@ function import_read_package_data(string $xmlfile, string &$public_key, bool $pr
 	} else {
 		cacti_log('FATAL: Unable to open file ' . $filename, true, 'IMPORT', POLLER_VERBOSITY_LOW);
 
+		return false;
+	}
+
+	// A preview skips the trust gate, so the floor is applied here as well.
+	if (!import_public_key_meets_minimum($public_key)) {
 		return false;
 	}
 
@@ -607,25 +758,49 @@ function import_read_package_data(string $xmlfile, string &$public_key, bool $pr
  * This function can also read from the $_REQUEST environment certain overrides for
  * Graph Size, and Image format when importing through the GUI.
  *
- * @param string $xmlfile         The XML file to process
- * @param int    $profile_id      The Data Source Profile to use for the packages
- * @param bool   $remove_orphans  Boolean true to remove Graph Template orphans after import
- * @param bool   $replace_svalues Boolean that if true, all suggested values for Graph Templates
- *                                and Data Templates will be replaced with the values in the
- *                                package.
- * @param bool   $preview         If true, only generate a preview of what will be imported
- *                                and the corresponding changes.
- * @param bool   $info_only       Return only the information about the package, not details
- * @param bool   $limitex         Limit the execution time to 50 seconds to process for larger
- *                                packages.
- * @param array  $import_hashes   The hashes to import from the package
- * @param array  $import_files    The XML resource files and script files to import from the package
+ * @param string $xmlfile             The XML file to process
+ * @param int    $profile_id          The Data Source Profile to use for the packages
+ * @param bool   $remove_orphans      Boolean true to remove Graph Template orphans after import
+ * @param bool   $replace_svalues     Boolean that if true, all suggested values for Graph Templates
+ *                                    and Data Templates will be replaced with the values in the
+ *                                    package.
+ * @param bool   $preview             If true, only generate a preview of what will be imported
+ *                                    and the corresponding changes.
+ * @param bool   $info_only           Return only the information about the package, not details
+ * @param bool   $limitex             Limit the execution time to 50 seconds to process for larger
+ *                                    packages.
+ * @param array  $import_hashes       The hashes to import from the package
+ * @param array  $import_files        The XML resource files and script files to import from the package
+ * @param bool   $keep_existing_files If true, script and resource files that already exist are
+ *                                    left in place instead of being replaced by the copy embedded
+ *                                    in the package.
  *
  * @return mixed The results of the import package
  */
+/**
+ * import_write_blocked_by_symlink - decide whether a package file write must be
+ *   refused because the on-disk destination is a symbolic link.  Writing through
+ *   a symlink would let a crafted package redirect the write outside the intended
+ *   location, so the refusal is logged and the caller skips the file.
+ *
+ * @param string $filename the resolved on-disk destination to be written
+ * @param string $name     the package-relative name, used only for logging
+ *
+ * @return bool true when the destination is a symlink and must not be written
+ */
+function import_write_blocked_by_symlink(string $filename, string $name) : bool {
+	if (is_link($filename)) {
+		cacti_log('FATAL: Refusing to write package file through a symbolic link: ' . $name, true, 'IMPORT');
+
+		return true;
+	}
+
+	return false;
+}
+
 function import_package(string $xmlfile, int $profile_id = 1, bool $remove_orphans = false,
 	bool $replace_svalues = false, bool $preview = false, bool $info_only = false, bool $limitex = true,
-	array $import_hashes = [], array $import_files = []) : mixed {
+	array $import_hashes = [], array $import_files = [], bool $keep_existing_files = false) : mixed {
 	global $preview_only;
 
 	$preview_only = $preview;
@@ -661,7 +836,8 @@ function import_package(string $xmlfile, int $profile_id = 1, bool $remove_orpha
 		$binary_signature = base64_decode($f['filesignature'], true);
 		$fdata            = base64_decode($f['data'], true);
 
-		$ok = openssl_verify((string) $fdata, (string) $binary_signature, $public_key, OPENSSL_ALGO_SHA256);
+		// Each file is verified against the Package key, so the same floor applies.
+		$ok = import_public_key_meets_minimum($public_key) ? openssl_verify((string) $fdata, (string) $binary_signature, $public_key, OPENSSL_ALGO_SHA256) : 0;
 
 		if ($ok == 1) {
 			cacti_log('NOTE: File OK: ' . $f['name'], false, 'IMPORT', POLLER_VERBOSITY_MEDIUM);
@@ -688,7 +864,7 @@ function import_package(string $xmlfile, int $profile_id = 1, bool $remove_orpha
 		$name            = $f['name'];
 		$normalized_name = str_replace('\\', '/', $name);
 
-		if (strpos($name, chr(0)) !== false || preg_match('#(^|/)\.\.(/|$)#', $normalized_name)) {
+		if (str_contains($name, chr(0)) || preg_match('#(^|/)\.\.(/|$)#', $normalized_name)) {
 			cacti_log("WARNING: Skipping file with path traversal attempt: $name", false, 'IMPORT');
 			$filestatus[$name] = __('rejected');
 
@@ -732,9 +908,9 @@ function import_package(string $xmlfile, int $profile_id = 1, bool $remove_orpha
 
 			$normalized_resolved = rtrim(str_replace('\\', '/', $resolved_dir), '/');
 			$in_scripts          = $normalized_scripts !== false
-				&& ($normalized_resolved === $normalized_scripts || strpos($normalized_resolved, $normalized_scripts . '/') === 0);
+				&& ($normalized_resolved === $normalized_scripts || str_starts_with($normalized_resolved, $normalized_scripts . '/'));
 			$in_resource         = $normalized_resource !== false
-				&& ($normalized_resolved === $normalized_resource || strpos($normalized_resolved, $normalized_resource . '/') === 0);
+				&& ($normalized_resolved === $normalized_resource || str_starts_with($normalized_resolved, $normalized_resource . '/'));
 
 			if (!$in_scripts && !$in_resource) {
 				cacti_log('FATAL: Package file destination outside allowed boundaries: ' . $name, true, 'IMPORT');
@@ -744,7 +920,21 @@ function import_package(string $xmlfile, int $profile_id = 1, bool $remove_orpha
 			}
 
 			if (!$preview) {
-				if (!cacti_sizeof($import_files) || in_array($name, $import_files, true)) {
+				if (import_write_blocked_by_symlink($filename, $name)) {
+					$filestatus[$name] = __('rejected');
+
+					continue;
+				}
+
+				if ($keep_existing_files && file_exists($filename)) {
+					/* The installer imports the packages shipped with this release.  Their
+					 * embedded copies of shared scripts and resource files can be older than
+					 * the copies shipped alongside them, and replacing those would undo fixes
+					 * made since the packages were built. */
+					$filestatus[$filename] = __('kept existing');
+
+					cacti_log('Keeping existing file: ' . $filename, false, 'IMPORT', POLLER_VERBOSITY_MEDIUM);
+				} elseif (!cacti_sizeof($import_files) || in_array($name, $import_files, true)) {
 					cacti_log('Writing file: ' . $filename, false, 'IMPORT', POLLER_VERBOSITY_MEDIUM);
 
 					if ((is_writable(dirname($filename)) && !file_exists($filename)) || is_writable($filename)) {
@@ -797,8 +987,6 @@ function import_package(string $xmlfile, int $profile_id = 1, bool $remove_orpha
 						} else {
 							$filestatus[$filename] = 'writable, differences';
 						}
-					} elseif (file_exists($filename) && is_writable($filename)) {
-						$filestatus[$filename] = 'writable, new';
 					} elseif (file_exists($filename) && !is_writable($filename)) {
 						if ($new == $existing) {
 							$filestatus[$filename] = 'not writable, identical';
@@ -825,11 +1013,14 @@ function import_package(string $xmlfile, int $profile_id = 1, bool $remove_orpha
 				cacti_log('Previewing XML Data for ' . $name, false, 'IMPORT', POLLER_VERBOSITY_MEDIUM);
 			}
 
-			$debug_data = import_xml_data($fdata, false, $profile_id, $remove_orphans, $replace_svalues, $import_hashes);
+			$result = import_xml_data($fdata, false, $profile_id, $remove_orphans, $replace_svalues, $import_hashes);
 
-			if ($debug_data === false) {
+			if ($result === false) {
 				return false;
 			}
+
+			// A Package can carry several template files, so keep the results of each.
+			$debug_data = array_merge_recursive($debug_data, $result);
 		}
 	}
 
@@ -1320,13 +1511,7 @@ function xml_to_graph_template(string $hash, array &$xml_array, array &$hash_cac
 			if (!$preview_only && $remove_orphans) {
 				$orphan_text[] = 'Removed Orphaned Graph Items, Type: ' . $graph_item_types[$item['graph_type_id']] . ', Text Format: ' . $item['text_format'] . ', Value: ' . $item['value'];
 
-				db_execute_prepared('DELETE FROM graph_templates_item
-					WHERE hash = ?',
-					[$item['hash']]);
-
-				db_execute_prepared('DELETE FROM graph_templates_item
-					WHERE local_graph_template_item_id = ?',
-					[$item['id']]);
+				import_remove_orphan_graph_item($graph_template_id, $item);
 			} else {
 				$orphan_text[] = 'Found Orphaned Graph Items, Type: ' . $graph_item_types[$item['graph_type_id']] . ', Text Format: ' . $item['text_format'] . ', Value: ' . $item['value'];
 			}
@@ -1343,6 +1528,27 @@ function xml_to_graph_template(string $hash, array &$xml_array, array &$hash_cac
 }
 
 /**
+ * import_remove_orphan_graph_item - removes a Graph Template item that the imported
+ * Template no longer carries, and the Graph items created from it.  The item is
+ * matched by id within its Template: Graph items carry an empty hash, so a match on
+ * the hash alone could reach items of every Graph.
+ *
+ * @param int   $graph_template_id The Template the item belongs to
+ * @param array $item              The graph_templates_item row of the orphaned item
+ */
+function import_remove_orphan_graph_item(int $graph_template_id, array $item) : void {
+	db_execute_prepared('DELETE FROM graph_templates_item
+		WHERE id = ?
+		AND graph_template_id = ?
+		AND local_graph_id = 0',
+		[$item['id'], $graph_template_id]);
+
+	db_execute_prepared('DELETE FROM graph_templates_item
+		WHERE local_graph_template_item_id = ?',
+		[$item['id']]);
+}
+
+/**
  * import_validate_data_source_item - applies the data_sources.php field rules to a
  * Data Source item coming from a Template XML.  The import path never passes through
  * those forms, and data_source_name, rrd_minimum and rrd_maximum all end up in an
@@ -1354,15 +1560,11 @@ function xml_to_graph_template(string $hash, array &$xml_array, array &$hash_cac
  * @return bool True when the value is acceptable for the field
  */
 function import_validate_data_source_item(string $field_name, string $value) : bool {
-	switch ($field_name) {
-		case 'data_source_name':
-			return preg_match('/^[a-zA-Z0-9_-]{1,19}\z/', $value) == 1;
-		case 'rrd_minimum':
-		case 'rrd_maximum':
-			return preg_match('/^(-?([0-9]+(\.[0-9]*)?|[0-9]*\.[0-9]+)([eE][+\-]?[0-9]+)?|U|\|query_ifSpeed\||\|query_ifHighSpeed\|)\z/', $value) == 1;
-	}
-
-	return true;
+	return match ($field_name) {
+		'data_source_name'           => preg_match('/^[a-zA-Z0-9_-]{1,19}\z/', $value) == 1,
+		'rrd_minimum', 'rrd_maximum' => preg_match('/^(-?([0-9]+(\.[0-9]*)?|[0-9]*\.[0-9]+)([eE][+\-]?[0-9]+)?|U|\|query_ifSpeed\||\|query_ifHighSpeed\|)\z/', $value) == 1,
+		default                      => true,
+	};
 }
 
 function xml_to_data_template(string $hash, array &$xml_array, array &$hash_cache, bool $import_as_new, int $profile_id) : mixed {
@@ -1703,7 +1905,7 @@ function xml_to_data_query(string $hash, array &$xml_array, array &$hash_cache, 
 		$path_norm    = str_replace('\\', '/', $path);
 
 		$lexically_contained = ($base_norm !== false
-			&& strpos($path_norm, $base_norm . '/') === 0
+			&& str_starts_with($path_norm, $base_norm . '/')
 			&& !str_contains($path_norm, '/../')
 			&& !str_ends_with($path_norm, '/..'));
 
@@ -1713,7 +1915,7 @@ function xml_to_data_query(string $hash, array &$xml_array, array &$hash_cache, 
 			// Candidate is lexically inside the tree; canonicalize now to catch symlink escapes.
 			$resolved = realpath($path);
 
-			if ($resolved === false || strpos(str_replace('\\', '/', $resolved) . '/', $base_norm . '/') !== 0) {
+			if ($resolved === false || !str_starts_with(str_replace('\\', '/', $resolved) . '/', $base_norm . '/')) {
 				$files[$path] = 'missing';
 			} elseif (!is_readable($resolved)) {
 				$files[$path] = 'notreadable';
@@ -2001,7 +2203,7 @@ function xml_to_gprint_preset(string $hash, array &$xml_array, array &$hash_cach
 function xml_to_data_source_profile(string $hash, array &$xml_array, array &$hash_cache, bool $import_as_new, int $profile_id) : mixed {
 	global $fields_profile_edit, $fields_profile_rra_edit, $import_template_id, $preview_only, $import_debug_info;
 
-	if ($import_as_new == true) {
+	if ($import_as_new === true) {
 		$save['id']   = 0;
 		$save['hash'] = get_hash_data_source_profile(0);
 
@@ -2573,6 +2775,17 @@ function xml_to_data_input_method(string $hash, array &$xml_array, array &$hash_
 					$save[$field_name] = str_replace('>\'\'<', '>\' \'<', $save[$field_name]);
 				}
 			}
+
+			// Apply the shell-metacharacter guard the GUI save path uses so an
+			// imported package cannot persist an input_string that the UI rejects.
+			if ($field_name == 'input_string' && !cacti_input_string_is_safe($save[$field_name])) {
+				cacti_log("ERROR: Refusing to import data input method '$hash' - input_string contains shell metacharacters", false, 'IMPORT');
+
+				$import_debug_info['type']   = 'fail';
+				$import_debug_info['unsafe'] = true;
+
+				return false;
+			}
 		}
 	}
 
@@ -2796,7 +3009,7 @@ function hash_to_friendly_name(string $hash, bool $display_type_name) : string {
 		return __('Unknown Field');
 	}
 
-	if ($display_type_name == true) {
+	if ($display_type_name === true) {
 		$prepend = '(<em>' . $hash_type_names[$parsed_hash['type']] . '</em>) ';
 	} else {
 		$prepend = '';
@@ -2855,7 +3068,7 @@ function hash_to_friendly_name(string $hash, bool $display_type_name) : string {
 				[$parsed_hash['hash']]));
 		case 'data_source_profile':
 			return $prepend . htmle(db_fetch_cell_prepared('SELECT name
-				FROM data_source_profile
+				FROM data_source_profiles
 				WHERE hash = ?',
 				[$parsed_hash['hash']]));
 		case 'round_robin_archive':
@@ -2946,11 +3159,11 @@ function parse_xml_hash(string $hash) : mixed {
 		}
 	} else {
 		// bad snmp port hashes
-		if ($hash == '5240353b8f7f259acaf30e6229bc14e7') {
+		if ($hash === '5240353b8f7f259acaf30e6229bc14e7') {
 			return false;
 		}
 
-		if ($hash == 'd94caa7cc3733bd95ee00a3917fdcbb5') {
+		if ($hash === 'd94caa7cc3733bd95ee00a3917fdcbb5') {
 			return false;
 		}
 

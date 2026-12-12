@@ -22,17 +22,26 @@
  +-------------------------------------------------------------------------+
 */
 
+$guest_account = true;
+
 require_once('./include/global.php');
 
-$page = db_fetch_row_prepared('SELECT
+// External links enforce per-link realms (10000 + id) below; mark link.php
+// as requiring authentication without a static filename realm entry.
+$user_auth_realm_filenames['link.php'] = -1;
+
+require('./include/auth.php');
+
+$page = db_fetch_row_prepared("SELECT
 	id, title, style, contentfile, enabled, refresh
 	FROM external_links AS el
-	WHERE id = ?',
+	WHERE id = ?
+	AND enabled = 'on'",
 	[gfrv('id')]);
 
 // Prevent redirect loops
 if (isset($_SERVER['HTTP_REFERER'])) {
-	if (strpos($_SERVER['HTTP_REFERER'], 'link.php') === false) {
+	if (!str_contains($_SERVER['HTTP_REFERER'], 'link.php')) {
 		$_SESSION['link_referer'] = validate_redirect_url($_SERVER['HTTP_REFERER'], 'index.php');
 
 		$referer = $_SESSION['link_referer'];
@@ -47,7 +56,7 @@ if (isset($_SERVER['HTTP_REFERER'])) {
 	$referer = 'index.php';
 }
 
-if (!cacti_sizeof($page)) {
+if (!cacti_sizeof($page) || ($page['enabled'] ?? '') !== 'on') {
 	raise_message('page_not_defined');
 	header('Location: ' . $referer);
 
@@ -77,7 +86,7 @@ if (!cacti_sizeof($page)) {
 			if (filter_var($page['contentfile'], FILTER_VALIDATE_URL)) {
 				print '<iframe id="content" src="' . htmle($page['contentfile']) . '" sandbox="allow-scripts allow-popups allow-forms" frameborder="0"></iframe>';
 			} else {
-				$message = __esc("External Link ID '%s' with Title '%s' attempted to inject an invalid URL and was blocked!", $page['id'], $page['title']);
+				$message = __("External Link ID '%s' with Title '%s' attempted to inject an invalid URL and was blocked!", $page['id'], $page['title']);
 				cacti_log($message, false, 'SECURITY');
 				raise_message('invalid_url', $message, MESSAGE_LEVEL_ERROR);
 			}

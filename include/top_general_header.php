@@ -29,17 +29,17 @@ $using_guest_account = false;
 
 if (!$is_request_ajax) { ?>
 <!DOCTYPE html>
-<html lang='<?php print CACTI_LOCALE; ?>'>
+<html<?php print get_html_document_attributes(); ?>>
 <head>
 	<?php html_common_header($page_title); ?>
 </head>
 <body>
 	<a class='skip-link' href='#main' style='display:none'>Skip to main</a>
-	<div id='cactiPageHead' class='cactiPageHead' role='banner'>
+	<header id='cactiPageHead' class='cactiPageHead'>
 		<div id='tabs'><?php html_show_tabs_left(); ?></div>
 		<div class='cactiGraphHeaderBackground' style='display:none'><div id='gtabs'><?php html_graph_tabs_right(); ?></div></div>
 		<div class='cactiConsolePageHeadBackdrop'></div>
-	</div>
+	</header>
 	<div id='breadCrumbBar' class='breadCrumbBar'>
 		<div id='navBar' class='navBar'><?php print draw_navigation_text(); ?></div>
 		<div class='scrollBar'></div>

@@ -4,12 +4,23 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import re
 import sys
 from pathlib import Path
 
 FRAGMENT = re.compile(r"^(\d+|GHSA-[0-9A-Za-z-]+)\.(issue|feature|security)$")
 RELEASE_HEADING = re.compile(r"^(?:\d+\.\d+\.\d+(?:-[\w.]+)?|\d+\.\d+\.x)$")
+
+
+def check_fragments(directory: Path) -> list[str]:
+	"""Runs the CI fragment validation so the fold never consumes a bad fragment."""
+	spec = importlib.util.spec_from_file_location(
+		"check_changelog", Path(__file__).with_name("check-changelog.py")
+	)
+	checker = importlib.util.module_from_spec(spec)
+	spec.loader.exec_module(checker)
+	return checker.check_fragments(directory)
 
 
 def load_fragments(directory: Path) -> list[tuple[str, str, str]]:
@@ -27,13 +38,57 @@ def load_fragments(directory: Path) -> list[tuple[str, str, str]]:
 
 def section_bounds(lines: list[str]) -> tuple[int, int]:
 	"""Locates the first release section, which is always the development one."""
-	start = next(i for i, line in enumerate(lines) if RELEASE_HEADING.fullmatch(line))
+	start = next((i for i, line in enumerate(lines) if RELEASE_HEADING.fullmatch(line)), None)
+	if start is None:
+		raise ValueError("CHANGELOG has no release heading to fold into")
 	end = len(lines)
 	for index in range(start + 1, len(lines)):
 		if RELEASE_HEADING.fullmatch(lines[index]):
 			end = index
 			break
 	return start, end
+
+
+def insert_group(lines: list[str], start: int, end: int, order: tuple[str, ...], rank: int, kind: str, group: list[tuple[str, str]]) -> None:
+	if kind == "feature":
+		# close the block: after the last entry of this kind or the one before it
+		prefixes = tuple(f"-{order[r]}" for r in range(rank + 1))
+	else:
+		# open the block: after the last entry of the preceding kinds only
+		prefixes = tuple(f"-{order[r]}" for r in range(rank))
+
+	anchor = start + 1
+	if prefixes:
+		for index in range(end - 1, start, -1):
+			if lines[index].startswith(prefixes):
+				anchor = index + 1
+				break
+
+	for offset, (number, text) in enumerate(group):
+		lines.insert(anchor + offset, f"-{kind}#{number}: {text}")
+
+
+def fold_entries(lines: list[str], start: int, end: int, fragments: list[tuple[str, str, str]]) -> int:
+	# A release section runs security, then issue, then feature. Security and
+	# issue entries are newest first, so they open their block; features run
+	# oldest first, so they close theirs.
+	order = ("security", "issue", "feature")
+	folded = 0
+
+	for rank, kind in enumerate(order):
+		group = sorted(
+			((n, t) for n, k, t in fragments if k == kind),
+			key=lambda item: (0, int(item[0])) if item[0].isdigit() else (1, item[0]),
+			reverse=kind != "feature",
+		)
+		if not group:
+			continue
+
+		insert_group(lines, start, end, order, rank, kind, group)
+
+		end += len(group)
+		folded += len(group)
+	return folded
 
 
 def main() -> int:
@@ -50,47 +105,27 @@ def main() -> int:
 		print("changelog.d is missing", file=sys.stderr)
 		return 1
 
+	# Validate everything before writing: the fold deletes the fragments it
+	# consumes, so a skipped or mangled fragment would be lost for good.
+	errors = check_fragments(directory)
+	if errors:
+		print("changelog.d has invalid fragments; nothing was folded:", file=sys.stderr)
+		print("\n".join(f"- {error}" for error in errors), file=sys.stderr)
+		return 1
+
 	fragments = load_fragments(directory)
 	if not fragments:
 		print("no fragments to fold")
 		return 0
 
 	lines = path.read_text(encoding="utf-8").splitlines()
-	start, end = section_bounds(lines)
+	try:
+		start, end = section_bounds(lines)
+	except ValueError as error:
+		print(error, file=sys.stderr)
+		return 1
 
-	# A release section runs security, then issue, then feature. Security and
-	# issue entries are newest first, so they open their block; features run
-	# oldest first, so they close theirs.
-	order = ("security", "issue", "feature")
-	folded = 0
-
-	for rank, kind in enumerate(order):
-		group = sorted(
-			((n, t) for n, k, t in fragments if k == kind),
-			key=lambda item: (0, int(item[0])) if item[0].isdigit() else (1, item[0]),
-		)
-		if not group:
-			continue
-
-		if kind == "feature":
-			# close the block: after the last entry of this kind or the one before it
-			prefixes = tuple(f"-{order[r]}" for r in range(rank + 1))
-		else:
-			# open the block: after the last entry of the preceding kinds only
-			prefixes = tuple(f"-{order[r]}" for r in range(rank))
-
-		anchor = start + 1
-		if prefixes:
-			for index in range(end - 1, start, -1):
-				if lines[index].startswith(prefixes):
-					anchor = index + 1
-					break
-
-		for offset, (number, text) in enumerate(group):
-			lines.insert(anchor + offset, f"-{kind}#{number}: {text}")
-
-		end += len(group)
-		folded += len(group)
+	folded = fold_entries(lines, start, end, fragments)
 
 	if args.check:
 		print(f"{folded} fragment(s) would be folded")

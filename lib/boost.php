@@ -110,7 +110,7 @@ function boost_array_orderby() : array {
 
 	$args[] = &$data;
 
-	call_user_func_array('array_multisort', $args);
+	call_user_func_array(array_multisort(...), $args);
 
 	return array_pop($args);
 }
@@ -182,8 +182,6 @@ function boost_get_total_rows() : int {
  * @param int    $linenum  The line number where the error was raised.
  * @param array  $vars     An array of variables that existed in the
  *                         scope the error was triggered in.
- *
- * @return bool
  */
 function boost_error_handler(int $errno, string $errmsg, string $filename, int $linenum, array $vars = []) : bool {
 	if (read_config_option('log_verbosity') >= POLLER_VERBOSITY_DEBUG) {
@@ -515,8 +513,8 @@ function boost_log_ignored_sample_keys(array $tuples, int $attempted, int $inser
 
 /**
  * Log a poller_output_boost batch the database did not acknowledge, so a
- * failed write (including cmd.php's boost_redirect staging, which has no
- * other failure path) is never silent.
+ * failed write (including cmd.php's boost staging, which has no other
+ * failure path) is never silent.
  */
 function boost_log_failed_staging(int $attempted) : void {
 	cacti_log(sprintf('ERROR: Boost staging failed to write %d sample(s) to poller_output_boost; the database did not acknowledge the batch.', $attempted), false, 'BOOST');
@@ -525,8 +523,8 @@ function boost_log_failed_staging(int $attempted) : void {
 /**
  * boost_flush_output_batch - writes a batch of pre-built poller_output_boost
  * VALUE tuples, chunking on max_allowed_packet so a single INSERT statement
- * never exceeds it. Shared by cmd.php's boost_redirect writes and
- * boost_poller_on_demand() so the batched-insert logic and the duplicate-key
+ * never exceeds it. Shared by cmd.php's boost writes and poller_recovery.php's
+ * recovery transfers so the batched-insert logic and the duplicate-key
  * handling live in exactly one place.
  *
  * Duplicate (local_data_id, rrd_name, time) keys are ignored (first write
@@ -641,9 +639,9 @@ function boost_flush_output_batch(array $value_tuples, mixed $conn = false) : bo
  * Additionally, it manages error handling and configuration options related to
  * the boost functionality.
  *
- * When boost_redirect is enabled, spine/cmd.php have already written these
- * samples to `poller_output_boost`, so nothing is inserted here and the rows
- * are reported as staged. poller_recovery.php writes recovered remote rows
+ * When boost is enabled, spine/cmd.php have already written these samples
+ * to `poller_output_boost`, so nothing is inserted here and the rows are
+ * reported as staged. poller_recovery.php writes recovered remote rows
  * through boost_flush_output_batch() directly and is not affected.
  *
  * @param array $results An array of poller results, where each result contains:
@@ -658,15 +656,7 @@ function boost_flush_output_batch(array $value_tuples, mixed $conn = false) : bo
  *              or `true` if the boost functionality is disabled or bypassed.
  */
 function boost_poller_on_demand(array &$results, ?bool &$staged = null) : bool {
-	global $remote_db_cnn_id;
-
 	$staged = false;
-
-	if (POLLER_ID > 1 && CACTI_CONNECTION == 'online') { // @phpstan-ignore-line
-		$conn = $remote_db_cnn_id;
-	} else {
-		$conn = false;
-	}
 
 	if (read_config_option('boost_rrd_update_enable') == 'on' || POLLER_ID > 1) {
 		$previous_error_reporting = error_reporting();
@@ -683,37 +673,11 @@ function boost_poller_on_demand(array &$results, ?bool &$staged = null) : bool {
 		set_error_handler('boost_error_handler');
 
 		if (boost_check_correct_enabled()) {
-			// spine/cmd.php already staged these rows when direct redirection is active,
-			// so the poller must never insert them into poller_output_boost again.
-			if (read_config_option('boost_redirect') == 'on') {
-				$staged = true;
+			// spine/cmd.php already staged these rows directly into
+			// poller_output_boost, so the poller must never insert them again.
+			$staged = true;
 
-				restore_error_handler();
-				error_reporting($previous_error_reporting);
-
-				return false;
-			}
-
-			if (cacti_sizeof($results)) {
-				$value_tuples = [];
-
-				foreach ($results as $result) {
-					$value_tuples[] =
-						'(' .
-						(int) $result['local_data_id'] . ',' .
-						db_qstr($result['rrd_name'], $conn) . ',' .
-						db_qstr($result['time'], $conn) . ',' .
-						db_qstr($result['output'], $conn) .
-						')';
-				}
-
-				$acknowledged = boost_flush_output_batch($value_tuples, $conn);
-
-				$staged       = $acknowledged;
-				$return_value = !$acknowledged;
-			} else {
-				$return_value = false;
-			}
+			$return_value = false;
 		} else {
 			$return_value = true;
 		}
@@ -1042,7 +1006,7 @@ function boost_graph_cache_check(int $local_graph_id, mixed $rra_id, mixed $rrdt
 
 	// if we want to view the error message, then don't show the cache
 	if ((isset($graph_data_array['output_flag'])) &&
-		($graph_data_array['output_flag'] == RRDTOOL_OUTPUT_STDERR)) {
+		($graph_data_array['output_flag'] == RRDTOOL_OUTPUT_STDERR || $graph_data_array['output_flag'] == RRDTOOL_OUTPUT_RETURN_STDERR)) {
 		// restore original error handler
 		restore_error_handler();
 		error_reporting($previous_error_reporting);
@@ -1206,8 +1170,6 @@ function boost_prep_graph_array(array $graph_data_array) : array {
  * @param int         $rra_id         The RRA (Round Robin Archive) ID.
  *
  * @throws Exception If the cache directory is not writable, does not exist, or is not set.
- *
- * @return void
  */
 function boost_graph_set_file(string|null &$output, int $local_graph_id, int|null $rra_id) : void {
 	global $graph_data_array;
@@ -1446,7 +1408,7 @@ function boost_get_arch_table_names(mixed $latest_table = '') : mixed {
 		);
 
 		if (is_array($tableNames)) {
-			$tableNames = array_filter($tableNames, 'boost_is_valid_archive_table');
+			$tableNames = array_filter($tableNames, boost_is_valid_archive_table(...));
 		} else {
 			$tableNames = [];
 		}
@@ -1510,8 +1472,6 @@ function boost_archive_table_readable(string $table) : bool {
  *
  * @param int   $local_data_id - The local data id to update.
  * @param mixed $rrdtool_pipe  - An array for the RRDtool process object
- *
- * @return int
  */
 function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = []) : int {
 	global $database_default, $boost_sock, $boost_timeout, $get_memory, $memory_used, $archive_table;
@@ -1560,28 +1520,35 @@ function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = [
 	$sql_params          = [];
 	$locks               = false;
 	$temp_table          = false;
+	$copy_ok             = true;
+	$temp_created        = false;
 
 	if (cacti_count($archive_tables)) {
 		$temp_table = 'poller_output_boost_temp_' . $local_data_id . '_' . random_int(0, PHP_INT_MAX);
 
-		db_execute("CREATE TEMPORARY TABLE `{$temp_table}` LIKE poller_output_boost");
+		$temp_created = db_execute("CREATE TEMPORARY TABLE `{$temp_table}` LIKE poller_output_boost") !== false;
+		$copy_ok      = $temp_created;
 
 		foreach ($archive_tables as $table) {
-			db_execute_prepared("INSERT IGNORE INTO `{$temp_table}`
+			if (!$copy_ok) {
+				break;
+			}
+
+			$copy_ok = db_execute_prepared("INSERT IGNORE INTO `{$temp_table}`
 				SELECT *
 				FROM `{$table}`
 				WHERE local_data_id = ?",
-				[$local_data_id], false);
+				[$local_data_id], false) !== false;
 		}
 	}
 
 	if ($temp_table !== false) {
-		db_execute_prepared("INSERT IGNORE INTO `{$temp_table}`
+		$copy_ok = $copy_ok && db_execute_prepared("INSERT IGNORE INTO `{$temp_table}`
 			SELECT *
 			FROM poller_output_boost
 			WHERE local_data_id = ?
 			AND time < FROM_UNIXTIME(?)",
-			[$local_data_id, $timestamp], false);
+			[$local_data_id, $timestamp], false) !== false;
 
 		$query_string = "SELECT po.local_data_id, dl.data_template_id,
 			UNIX_TIMESTAMP(po.time) AS timestamp, po.rrd_name, po.output
@@ -1606,12 +1573,13 @@ function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = [
 	$sql_params[] = $timestamp;
 
 	boost_timer('get_records', BOOST_TIMER_START);
-	$results = db_fetch_assoc_prepared($query_string, $sql_params);
+	// Failed copies use the existing failure and cleanup path.
+	$results = $copy_ok ? db_fetch_assoc_prepared($query_string, $sql_params) : false;
 	boost_timer('get_records', BOOST_TIMER_END);
 
 	$boost_results = cacti_sizeof($results);
 
-	if ($temp_table !== false) {
+	if ($temp_table !== false && $temp_created) {
 		db_execute("DROP TEMPORARY TABLE $temp_table");
 	}
 
@@ -1639,7 +1607,6 @@ function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = [
 		// create an array keyed off of each .rrd file
 		$time           = -1;
 		$outbuf         = '';
-		$last_update    = -1;
 		$multi_vals_set = false;
 
 		$last_item = [
@@ -1669,6 +1636,14 @@ function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = [
 				FROM poller_item
 				WHERE local_data_id = ?',
 				[$local_data_id]);
+		}
+
+		// without a file, an update would report OK and the rows would be deleted unwritten
+		if ((string) $rrd_path === '') {
+			cacti_log("WARNING: Boost could not resolve the RRD file of Local Data ID '$local_data_id'; its rows were retained.", false, 'BOOST');
+
+			$updates_ok = false;
+			$results    = [];
 		}
 
 		cacti_log('The RRDpath is ' . $rrd_path, false, 'BOOST', POLLER_VERBOSITY_MEDIUM);
@@ -1703,13 +1678,7 @@ function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = [
 				continue;
 			}
 
-			// don't generate error messages if the RRD has already been updated
-			if ($time < $last_update && cacti_version_compare(get_rrdtool_version(), '1.5', '<')) {
-				cacti_log("WARNING: Stale Poller Data Found! Item Time:'" . $time . "', RRD Time:'" . $last_update . "' Ignoring Value!", false, 'BOOST', POLLER_VERBOSITY_HIGH);
-				$value = 'DNP';
-			} else {
-				$value = trim($item['output']);
-			}
+			$value = trim($item['output']);
 
 			if ($time != $item['timestamp']) {
 				if ($outlen > $upd_string_len) {
@@ -1722,9 +1691,11 @@ function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = [
 					$vals_in_buffer = 0;
 
 					// check return status for delete operation
-					if (!str_contains(trim($return_value), 'OK') && $return_value != '') {
+					if (trim($return_value) !== 'OK' && $return_value != '') {
 						cacti_log("WARNING: RRD Update Warning '" . $return_value . "' for Local Data ID '$local_data_id'", false, 'BOOST');
 						$updates_ok = false;
+
+						break;
 					}
 				}
 
@@ -1939,7 +1910,7 @@ function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = [
 			boost_timer('rrdupdate', BOOST_TIMER_END);
 
 			// check return status for delete operation
-			if (!str_contains(trim($return_value), 'OK') && $return_value != '') {
+			if (trim($return_value) !== 'OK' && $return_value != '') {
 				cacti_log("WARNING: RRD Update Warning '" . $return_value . "' for Local Data ID '$local_data_id'", false, 'BOOST');
 				$updates_ok = false;
 			}
@@ -2000,10 +1971,7 @@ function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = [
 	}
 
 	if ($updates_ok && cacti_sizeof($results)) {
-		$updates_ok = db_execute_prepared('DELETE FROM poller_output_boost
-			WHERE local_data_id = ?
-			AND time < FROM_UNIXTIME(?)',
-			[$local_data_id, $timestamp], false) !== false;
+		$updates_ok = boost_delete_output_keys($local_data_id, $results);
 	}
 
 	boost_timer('delete', BOOST_TIMER_END);
@@ -2021,6 +1989,71 @@ function boost_process_poller_output(int $local_data_id, mixed $rrdtool_pipe = [
 	error_reporting($previous_error_reporting);
 
 	return $updates_ok ? cacti_sizeof($results) : -1;
+}
+
+/**
+ * Delete exactly the fetched keys so rows that arrived after the fetch survive.
+ *
+ * The keys are staged in a temporary table and removed by one statement, which
+ * is atomic. It narrows on the local_data_id prefix of the primary key and
+ * probes the staging table's primary key once per candidate row. A long
+ * (rrd_name, time) IN list does not use the key in that column order and
+ * degrades roughly quadratically.
+ *
+ * The keys are staged as epoch integers and matched against UNIX_TIMESTAMP(time),
+ * which reads a TIMESTAMP column's stored UTC value directly. Converting them
+ * back with FROM_UNIXTIME() goes through the session time zone, and on MySQL
+ * the two instants of a DST fall-back hour resolve to the same local time, so
+ * one of them would never be deleted and would be replayed on every run.
+ *
+ * @param int                                                        $local_data_id the data source whose rows were fetched
+ * @param array<int, array{timestamp: int|string, rrd_name: string}> $results       the fetched rows to acknowledge
+ *
+ * @return bool true when every fetched key was deleted, false when nothing was
+ */
+function boost_delete_output_keys(int $local_data_id, array $results) : bool {
+	if (!cacti_sizeof($results)) {
+		return true;
+	}
+
+	$table = 'poller_output_boost_acked_' . $local_data_id . '_' . random_int(0, PHP_INT_MAX);
+
+	if (db_execute("CREATE TEMPORARY TABLE `$table` (
+		timestamp int unsigned NOT NULL,
+		rrd_name varchar(19) NOT NULL,
+		PRIMARY KEY (timestamp, rrd_name))") === false) {
+		return false;
+	}
+
+	$ok = true;
+
+	foreach (array_chunk($results, 500) as $chunk) {
+		$values = [];
+		$params = [];
+
+		foreach ($chunk as $item) {
+			$values[] = '(?, ?)';
+			$params[] = $item['timestamp'];
+			$params[] = $item['rrd_name'];
+		}
+
+		if (db_execute_prepared("INSERT IGNORE INTO `$table` (timestamp, rrd_name) VALUES " . implode(',', $values), $params, false) === false) {
+			$ok = false;
+
+			break;
+		}
+	}
+
+	if ($ok) {
+		$ok = db_execute_prepared("DELETE FROM poller_output_boost
+			WHERE local_data_id = ?
+			AND (UNIX_TIMESTAMP(time), rrd_name) IN (SELECT timestamp, rrd_name FROM `$table`)",
+			[$local_data_id], false) !== false;
+	}
+
+	db_execute("DROP TEMPORARY TABLE `$table`");
+
+	return $ok;
 }
 
 /**
@@ -2148,6 +2181,22 @@ function boost_get_rrd_filename_and_template(int $local_data_id) : array {
 			[$local_data_id]);
 	}
 
+	// Stream data sources are fed by a receiver and never have poller items
+	if (!cacti_sizeof($ds_names)) {
+		$stream = boost_get_stream_rrd_metadata([$local_data_id]);
+
+		// a failed lookup is not a removed data source: no metadata, so the callers retain the rows
+		if ($stream === false) {
+			return [];
+		}
+
+		if (isset($stream[$local_data_id])) {
+			$entry = $stream[$local_data_id];
+
+			return ['rrd_path' => $entry['rrd_path'], 'rrd_template' => $entry['rrd_template']];
+		}
+	}
+
 	if (cacti_sizeof($ds_names)) {
 		foreach ($ds_names as $ds_name) {
 			if ($rrd_path == '') {
@@ -2170,6 +2219,134 @@ function boost_get_rrd_filename_and_template(int $local_data_id) : array {
 	}
 
 	return ['rrd_path' => $rrd_path, 'rrd_template' => trim($rrd_template)];
+}
+
+/**
+ * Retrieves the RRD path and update template of Stream data sources.
+ *
+ * Stream data sources (DATA_INPUT_TYPE_STREAM and DATA_INPUT_TYPE_STREAM_QUERY)
+ * are written to poller_output_boost by a Stream receiver and never have
+ * poller_item rows, so their metadata comes from the data source itself.  Like
+ * the poller_item based lookup, a templated data source leaves the data source
+ * items without a graph item out of its update template.
+ *
+ * @param array $local_data_ids The local data ids to resolve.
+ *
+ * @return array|false Keyed by local_data_id, each entry containing:
+ *                     - 'rrd_path' (string): The path to the RRD file.
+ *                     - 'rrd_template' (string): The RRD update template.
+ *                     - 'unused' (array): The data source names without a graph item.
+ *                     Data sources that are not Stream data sources are omitted.
+ *                     False on a database failure.
+ */
+function boost_get_stream_rrd_metadata(array $local_data_ids) : array|false {
+	$ids = [];
+
+	foreach ($local_data_ids as $local_data_id) {
+		if ((int) $local_data_id > 0) {
+			$ids[(int) $local_data_id] = (int) $local_data_id;
+		}
+	}
+
+	if (!cacti_sizeof($ids)) {
+		return [];
+	}
+
+	$placeholders = implode(',', array_fill(0, cacti_sizeof($ids), '?'));
+
+	$rows = db_fetch_assoc_prepared("SELECT dl.id AS local_data_id, dl.data_template_id,
+		dtr.data_source_name, MAX(dtd.data_source_path) AS data_source_path,
+		MIN(CASE WHEN gti.task_item_id IS NULL THEN 1 ELSE 0 END) AS unused
+		FROM data_local AS dl
+		INNER JOIN data_template_data AS dtd
+		ON dtd.local_data_id = dl.id
+		INNER JOIN data_input AS di
+		ON di.id = dtd.data_input_id
+		INNER JOIN data_template_rrd AS dtr
+		ON dtr.local_data_id = dl.id
+		LEFT JOIN graph_templates_item AS gti
+		ON gti.task_item_id = dtr.id
+		WHERE dl.id IN ($placeholders)
+		AND di.type_id IN (?, ?)
+		AND dtd.active = 'on'
+		GROUP BY dl.id, dl.data_template_id, dtr.data_source_name
+		ORDER BY dl.id, dtr.data_source_name",
+		array_merge(array_values($ids), [DATA_INPUT_TYPE_STREAM, DATA_INPUT_TYPE_STREAM_QUERY]));
+
+	if ($rows === false) {
+		return false;
+	}
+
+	if (!cacti_sizeof($rows)) {
+		return [];
+	}
+
+	$build = [];
+
+	foreach ($rows as $row) {
+		$local_data_id = (int) $row['local_data_id'];
+
+		$build[$local_data_id] ??= [
+			'path'   => (string) $row['data_source_path'],
+			'names'  => [],
+			'unused' => []
+		];
+
+		if ((int) $row['unused'] === 1) {
+			$build[$local_data_id]['unused'][$row['data_source_name']] = $row['data_source_name'];
+
+			if ((int) $row['data_template_id'] > 0) {
+				continue;
+			}
+		}
+
+		$build[$local_data_id]['names'][] = $row['data_source_name'];
+	}
+
+	$metadata = [];
+
+	foreach ($build as $local_data_id => $item) {
+		$rrd_path = boost_expand_stream_rrd_path($local_data_id, $item['path']);
+
+		// a path that cannot be resolved is a failure, so Boost retains the rows instead of dropping them
+		if ($rrd_path === '') {
+			return false;
+		}
+
+		$metadata[$local_data_id] = [
+			'rrd_path'     => $rrd_path,
+			'rrd_template' => implode(':', $item['names']),
+			'unused'       => $item['unused']
+		];
+	}
+
+	return $metadata;
+}
+
+/**
+ * Expands the data_source_path read with a batch of Stream data sources the way
+ * get_data_source_path() does, without a query per data source or its unbounded
+ * per-process cache. A generated path, or one that escapes the RRA directory or
+ * is not clean, is left to get_data_source_path(), which generates or contains it.
+ *
+ * @param int    $local_data_id The data source.
+ * @param string $stored        Its data_template_data.data_source_path.
+ *
+ * @return string The RRD file, or '' when it cannot be resolved.
+ */
+function boost_expand_stream_rrd_path(int $local_data_id, string $stored) : string {
+	if ($stored === '') {
+		return get_data_source_path($local_data_id, true);
+	}
+
+	$path = str_contains($stored, '/') ? $stored : '<path_rra>/' . $stored;
+	$path = str_replace('<path_rra>/', CACTI_PATH_RRA . '/', $path);
+
+	if (!data_source_path_within_rra($path) || !data_source_path_is_clean($path)) {
+		return get_data_source_path($local_data_id, true);
+	}
+
+	return $path;
 }
 
 /**
@@ -2429,7 +2606,11 @@ function boost_rrdtool_function_update(int $local_data_id, string $rrd_path, str
 	}
 
 	if ($file_exists == false) {
-		$ds_exists = db_fetch_cell_prepared('SELECT id FROM data_local WHERE id = ?', [$local_data_id]);
+		$ds_exists = db_fetch_assoc_prepared('SELECT id FROM data_local WHERE id = ?', [$local_data_id]);
+
+		if ($ds_exists === false) {
+			return 'ERROR: Unable to verify data source';
+		}
 
 		// Check for a Data Source that has been removed
 		if ($ds_exists) {
@@ -2446,10 +2627,14 @@ function boost_rrdtool_function_update(int $local_data_id, string $rrd_path, str
 	}
 
 	if ($valid_entry) {
-		if ($rrd_update_template != '') {
+		if ($rrd_update_template !== '') {
 			boost_debug("update $rrd_path $update_options --template $rrd_update_template $rrd_update_values");
 
 			$result = rrdtool_execute('update ' . cacti_escapeshellarg($rrd_path) . " $update_options --template $rrd_update_template $rrd_update_values", false, RRDTOOL_OUTPUT_STDOUT, $rrdtool_pipe, 'BOOST');
+
+			if ($result === false && rrdtool_add_missing_ds($local_data_id, $rrd_path, $rrd_update_template, 'BOOST')) {
+				$result = rrdtool_execute('update ' . cacti_escapeshellarg($rrd_path) . " $update_options --template $rrd_update_template $rrd_update_values", false, RRDTOOL_OUTPUT_STDOUT, $rrdtool_pipe, 'BOOST');
+			}
 		} else {
 			boost_debug("update $rrd_path $update_options $rrd_update_values");
 
@@ -2479,8 +2664,6 @@ function boost_rrdtool_function_update(int $local_data_id, string $rrd_path, str
 
 /**
  * Adjusts the PHP memory limit based on the configuration option 'boost_poller_mem_limit'.
- *
- * @return void
  */
 function boost_memory_limit() : void {
 	$memory_limit = read_config_option('boost_poller_mem_limit');
@@ -2511,8 +2694,6 @@ function boost_memory_limit() : void {
  * - `path_boost_log`: Path to the Boost log file.
  * - `boost_debug_enabled`: Enables or disables Boost debugging.
  * - `path_php_binary`: Path to the PHP binary.
- *
- * @return void
  */
 function boost_poller_bottom() : void {
 	if (read_config_option('boost_rrd_update_enable') == 'on') {
@@ -2525,7 +2706,7 @@ function boost_poller_bottom() : void {
 		boost_update_snmp_statistics();
 
 		$boost_log     = read_config_option('path_boost_log');
-		$boost_debug   = read_config_option('boost_debug_enabled') == 'on' ? true : false;
+		$boost_debug   = read_config_option('boost_debug_enabled') == 'on';
 		$boost_logdir  = dirname($boost_log);
 
 		if ($boost_debug && $boost_log != '') {
@@ -2569,8 +2750,6 @@ function boost_poller_bottom() : void {
  * It calculates various statistics such as the total number of records,
  * average row length, and maximum record length. The gathered data is then
  * stored in the MIB cache for SNMP monitoring.
- *
- * @return void
  */
 function boost_update_snmp_statistics() : void {
 	$mc = new MibCache('CACTI-BOOST-MIB');
@@ -2637,8 +2816,6 @@ function boost_update_snmp_statistics() : void {
  * Logs debug messages to the output or a log file based on the debug settings.
  *
  * @param string $string The message to be logged as a debug message.
- *
- * @return void
  */
 function boost_debug(string $string) : void {
 	global $debug, $boost_log, $boost_debug, $child;

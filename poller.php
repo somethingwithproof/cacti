@@ -190,8 +190,14 @@ $total_pollers = db_fetch_cell('SELECT COUNT(*) FROM poller');
 
 if ($total_pollers > 1) {
 	set_config_option('boost_rrd_update_system_enable', 'on');
-	set_config_option('boost_redirect', 'on');
 }
+
+/* Boost redirection is permanent whenever Boost is enabled, but supported Spine
+ * versions still read the hidden boost_redirect flag to stage poller output into
+ * poller_output_boost.  Keep the flag unconditionally enabled before launching
+ * collectors so those producers continue to redirect and the on-demand handoff
+ * never acknowledges unstaged samples. */
+set_config_option('boost_redirect', 'on');
 
 // check to see if the poller is disabled
 poller_enabled_check($poller_id);
@@ -226,7 +232,7 @@ $poller_interval = intval(read_config_option('poller_interval'));
 $poller_lastrun  = intval(read_config_option('poller_lastrun_' . $poller_id));
 
 // is boost enabled
-$boost_enabled   = read_config_option('boost_rrd_update_enable') == 'on' ? true : false;
+$boost_enabled   = read_config_option('boost_rrd_update_enable') == 'on';
 
 // check the last time a mibs run was executed
 $poller_mibsrun  = read_config_option('poller_mibsrun_' . $poller_id);
@@ -562,9 +568,10 @@ while ($poller_runs_completed < $poller_runs) {
 			WHERE poller_id = ?
 			AND h.deleted = ''
 			AND IFNULL(h.disabled,'') != 'on'
+			AND h.availability_method != ?
 			$sql_where
 			ORDER BY id",
-			[$poller_id]);
+			[$poller_id, AVAIL_STREAM]);
 
 		$total_polling_hosts = cacti_sizeof($polling_hosts);
 
@@ -572,6 +579,11 @@ while ($poller_runs_completed < $poller_runs) {
 			$polling_hosts = array_merge([0 => ['id' => '0']], $polling_hosts);
 		} else {
 			$polling_hosts = [0 => ['id' => '0']];
+
+			// With only Stream Devices left, device-less poller items still need a process
+			if (db_fetch_cell_prepared('SELECT COUNT(*) FROM poller_item WHERE host_id = 0 AND poller_id = ?', [$poller_id]) > 0) {
+				$total_polling_hosts = 1;
+			}
 		}
 	} else {
 		$polling_hosts = db_fetch_assoc_prepared('SELECT ' . SQL_NO_CACHE . " h.id
@@ -581,9 +593,10 @@ while ($poller_runs_completed < $poller_runs) {
 			WHERE poller_id = ?
 			AND h.deleted = ''
 			AND IFNULL(h.disabled, '') != 'on'
+			AND h.availability_method != ?
 			$sql_where
 			ORDER BY id",
-			[$poller_id]);
+			[$poller_id, AVAIL_STREAM]);
 
 		$total_polling_hosts = cacti_sizeof($polling_hosts);
 	}
@@ -1172,7 +1185,7 @@ function host_status_cache_check() : void {
 }
 
 function bad_index_check(bool $mibs) : void {
-	if ($mibs == true) {
+	if ($mibs === true) {
 		$bad_index_devices = db_fetch_cell('SELECT GROUP_CONCAT(DISTINCT dl.host_id)
 			FROM data_local dl
 			LEFT JOIN data_template_data dtd
@@ -1251,14 +1264,14 @@ function poller_replicate_check() : void {
 		$sync_interval = 7200;
 	}
 
-	$pollers = db_fetch_assoc("SELECT id
+	$pollers = db_fetch_assoc_prepared("SELECT id
 		FROM poller
 		WHERE id > 1
 		AND dbhost NOT IN ('localhost', '127.0.0.1', '')
 		AND disabled = ''
 		AND sync_interval != 0
 		AND (last_sync = '0000-00-00 00:00:00' OR requires_sync = 'on'
-		OR (UNIX_TIMESTAMP()-UNIX_TIMESTAMP(last_sync) >= IFNULL(sync_interval, $sync_interval)))");
+		OR (UNIX_TIMESTAMP()-UNIX_TIMESTAMP(last_sync) >= IFNULL(sync_interval, ?)))", [$sync_interval]);
 
 	if (cacti_sizeof($pollers)) {
 		foreach ($pollers as $poller) {
@@ -1329,11 +1342,11 @@ function log_cacti_stats(float $loop_start, string $method, int $concurrent_proc
 		WHERE h.poller_id = ?',
 		[$poller_id]);
 
-	if ($hosts_per_process == -1) {
+	if ($hosts_per_process === -1) {
 		$hosts_per_process = 0;
 	}
 
-	if ($num_hosts == -1) {
+	if ($num_hosts === -1) {
 		$num_hosts = 0;
 	}
 
@@ -1587,8 +1600,6 @@ function spikekill_poller_bottom() : void {
 
 /**
  * display_version - displays version information
- *
- * @return void
  */
 function display_version() : void {
 	$version = get_cacti_cli_version();
@@ -1597,8 +1608,6 @@ function display_version() : void {
 
 /**
  * display_help - displays useful help information
- *
- * @return void
  */
 function display_help() : void {
 	display_version();
