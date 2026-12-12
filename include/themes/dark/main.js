@@ -25,44 +25,43 @@ function themeReady() {
 	$('body').css('height', $(window).height());
 	$('.formItemDescription').hide();
 
-	keepWindowSize();
+	// keepWindowSize() adds a window resize handler; add it once and only re-run the layout on later page loads
+	if (keepWindowSize.bound !== true) {
+		keepWindowSize.bound = true;
+		keepWindowSize();
+	} else {
+		$(window).trigger('resize');
+	}
 
 	// Setup the navigation menu
 	setMenuVisibility();
 
-	// Add nice search filter to filters
-	if ($('input[id="filter"]').length > 0 && $('input[id="filter"]').next('i[class="ti ti-search filter"]').length < 1) {
-		$('input[id="filter"]').after("<i class='ti ti-search filter'/>").attr('autocomplete', 'off').attr('placeholder', searchFilter).parent('td').css('white-space', 'nowrap');
-	}
+	// Add the search filter icon once the filter inputs are visible
+	setTimeout(function() {
+		if ($('input[id="filter"]').length > 0 && $('input[id="filter"]').is(':visible') && $('input[id="filter"]').next('i[class="ti ti-search filter"]').length < 1) {
+			$('input[id="filter"]').after("<i class='ti ti-search filter'/>").attr('autocomplete', 'off').attr('placeholder', searchFilter).parent('td').css('white-space', 'nowrap');
+		}
 
-	if ($('input[id="filterd"]').length > 0 && $('input[id="filterd"]').next('i[class="ti ti-search filter"]').length < 1) {
-		$('input[id="filterd"]').after("<i class='ti ti-search filter'/>").attr('autocomplete', 'off').attr('placeholder', searchFilter).parent('td').css('white-space', 'nowrap');
-	}
+		if ($('input[id="filterd"]').length > 0 && $('input[id="filterd"]').is(':visible') && $('input[id="filterd"]').next('i[class="ti ti-search filter"]').length < 1) {
+			$('input[id="filterd"]').after("<i class='ti ti-search filter'/>").attr('autocomplete', 'off').attr('placeholder', searchFilter).parent('td').css('white-space', 'nowrap');
+		}
 
-	if ($('input[id="rfilter"]').length > 0 && $('input[id="rfilter"]').next('i[class="ti ti-search filter"]').length < 1 && $('input[id="rfilter"]').closest('.cactiFilterEditTable').length < 1) {
-		$('input[id="rfilter"]').after("<i class='ti ti-search filter'/>").attr('autocomplete', 'off').attr('placeholder', searchRFilter).parent('td').css('white-space', 'nowrap');
-	}
+		if ($('input[id="rfilter"]').length > 0 && $('input[id="rfilter"]').is(':visible') && $('input[id="rfilter"]').next('i[class="ti ti-search filter"]').length < 1 && $('input[id="rfilter"]').closest('.cactiFilterEditTable').length < 1) {
+			$('input[id="rfilter"]').after("<i class='ti ti-search filter'/>").attr('autocomplete', 'off').attr('placeholder', searchRFilter).parent('td').css('white-space', 'nowrap');
+		}
+	}, 0);
 
 	$('input#filter, input#rfilter').addClass('ui-state-default ui-corner-all');
 
 	$('input[type="text"], input[type="password"], input[type="checkbox"], textarea').not('image').addClass('ui-state-default ui-corner-all');
-
-	$('.colordropdown').on('change', function() {
-		id=$(this).attr('id');
-		color=$('#'+id+' option:selected').attr('data-color');
-		$('<span>', {
-			style: 'background-color:#'+color+',width:16px;height:16px;',
-			'class': 'color-icon'
-		}).appendTo($('#'+id+'-button'));
-	});
 
 	$('.checkboxgroup').children('br').remove();
 	$('.checkboxgroup').controlgroup();
 
 	// Turn file buttons into jQueryUI buttons
 	$('.import_label').button();
-	$('.import_button').on('change', function() {
-		text=this.value;
+	$('.import_button').rebind('change.theme', function() {
+		const text = this.value;
 		setImportFile(text);
 	});
 	setImportFile(noFileSelected);
@@ -71,9 +70,7 @@ function themeReady() {
 		$('.import_text').text(fileText);
 	}
 
-	maxWidth = 300;
-
-	$('#drp_action').on('change', function() {
+	$('#drp_action').rebind('change.theme', function() {
 		if ($(this).val() != '0') {
 			$('#submit').button('enable');
 		} else {
@@ -81,6 +78,7 @@ function themeReady() {
 		}
 	});
 
+	// Only enables #alpha, so a repeated binding after applySkin() is harmless
 	$('#graph_type_id').on('change', function() {
 		switch($(this).val()) {
 		case '4':

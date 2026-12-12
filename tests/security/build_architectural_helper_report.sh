@@ -16,6 +16,8 @@ fi
 
 MODE="${1:---summary}"
 
+# Third-party plugins are gitignored. Prune the directory itself: a later
+# --glob '*.php' would re-include files that '!plugins/**' excludes.
 EXCLUDE=(
 	--glob '!include/vendor/**'
 	--glob '!locales/**'
@@ -23,6 +25,7 @@ EXCLUDE=(
 	# otherwise make the report depend on the local plugins/ checkout.
 	--glob '!plugins/**'
 	--glob '!tests/**'
+	--glob '!/plugins'
 	--glob '!**/*.min.js'
 )
 RG_COMMON=(--no-config --no-ignore --no-ignore-vcs --no-ignore-parent)

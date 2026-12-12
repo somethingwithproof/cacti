@@ -101,16 +101,23 @@ function cacti_db_session_write(string $id, string $data) : bool {
 			VALUES (?, ?, ?, ?, ?, ?)
 			ON DUPLICATE KEY UPDATE
 				data = VALUES(data),
+				user_id = VALUES(user_id),
 				access = VALUES(access),
 				user_agent = VALUES(user_agent),
 				transactions = transactions + 1',
 			[$id, $client_addr, $access, $data, $user_id, $user_agent]);
-	} elseif (str_contains($data, 'ses_user_id')) {
+	} elseif ($data !== '') {
+		// Store a session that holds data before sign-in as well.  The sign-in
+		// page keeps its CSRF token in the session, and the login POST is
+		// refused if that token was never stored.  The row now exists before
+		// sign-in, so both branches set user_id: the revocations that delete
+		// a user's sessions by user_id must find it.
 		db_execute_prepared('INSERT INTO sessions
 			(id, remote_addr, access, data, user_agent)
 			VALUES (?, ?, ?, ?, ?)
 			ON DUPLICATE KEY UPDATE
 				data = VALUES(data),
+				user_id = 0,
 				access = VALUES(access),
 				user_agent = VALUES(user_agent),
 				transactions = transactions + 1',
@@ -128,28 +135,66 @@ function cacti_db_session_destroy(string $id) : bool {
 	return true;
 }
 
-function cacti_db_session_clean(mixed $max) : bool {
+/**
+ * cacti_db_session_clean - removes the sessions not accessed within the lifetime
+ *
+ * @param mixed $max The session lifetime in seconds, 4 hours when not numeric
+ *
+ * @return int|false The number of sessions removed, or false when the delete failed
+ */
+function cacti_db_session_clean(mixed $max) : int|false {
 	if (!is_numeric($max)) {
 		$old = time() - 14400;
 	} else {
 		$old = time() - intval($max);
 	}
 
-	db_execute_prepared('DELETE FROM sessions
+	if (!db_execute_prepared('DELETE FROM sessions
 		WHERE access < ?',
-		[$old]);
+		[$old])) {
+		return false;
+	}
 
-	return true;
+	$deleted = db_affected_rows();
+
+	return is_numeric($deleted) ? (int) $deleted : 0;
+}
+
+/**
+ * Database session handler implementing SessionHandlerInterface.
+ *
+ * As of PHP 8.4, passing individual callbacks to session_set_save_handler()
+ * is deprecated in favor of an object implementing SessionHandlerInterface.
+ * The methods delegate to the cacti_db_session_* functions so that the
+ * existing behavior is preserved.
+ */
+class Cacti_DB_Session_Handler implements SessionHandlerInterface {
+	public function open(string $path, string $name): bool {
+		return cacti_db_session_open($path, $name);
+	}
+
+	public function close(): bool {
+		return cacti_db_session_close();
+	}
+
+	public function read(string $id): string|false {
+		return cacti_db_session_read($id);
+	}
+
+	public function write(string $id, string $data): bool {
+		return cacti_db_session_write($id, $data);
+	}
+
+	public function destroy(string $id): bool {
+		return cacti_db_session_destroy($id);
+	}
+
+	public function gc(int $max_lifetime): int|false {
+		return cacti_db_session_clean($max_lifetime);
+	}
 }
 
 // register database session handling
-session_set_save_handler(
-	'cacti_db_session_open',
-	'cacti_db_session_close',
-	'cacti_db_session_read',
-	'cacti_db_session_write',
-	'cacti_db_session_destroy',
-	'cacti_db_session_clean'
-);
+session_set_save_handler(new Cacti_DB_Session_Handler(), false);
 
 register_shutdown_function('session_write_close');

@@ -102,29 +102,76 @@ if ($auth_method != AUTH_METHOD_BASIC) {
  * but their user_id is not set, include the auth_login.php script to
  * process their log in.
  */
-if ($auth_method == AUTH_METHOD_BASIC && !isset($_SESSION[SESS_USER_ID])) {
+if ($auth_method == AUTH_METHOD_BASIC) {
 	$username = get_basic_auth_username();
 
-	if ($username !== false) {
-		$current_user = db_fetch_row_prepared('SELECT *
-			FROM user_auth
-			WHERE realm = 2
-			AND username = ?',
-			[$username]);
+	// auth_login.php resolves and creates the realm 2 account from the
+	// sanitize_search_string() form of the upstream name (auth_get_username()),
+	// so look the row up by that same form. A raw lookup misses names such as
+	// o'brien and would rebuild the session on every request.
+	$login_username = $username !== false ? sanitize_search_string($username) : false;
+	$current_user   = $login_username !== false ? db_fetch_row_prepared('SELECT *
+		FROM user_auth
+		WHERE realm = 2
+		AND username = ?',
+		[$login_username]) : [];
+	$current_user = is_array($current_user) ? $current_user : [];
+	$basic_error  = '';
 
-		if (cacti_sizeof($current_user)) {
-			if ($current_user['enabled'] != 'on') {
-				auth_display_custom_error_message(__('Access Denied!  User account disabled.'));
+	if ($username === false) {
+		$basic_error = __('Web Basic Authentication configured, but no username was passed from the web server. Please make sure you have authentication enabled on the web server.');
 
-				exit;
-			}
+		// Upgraded sites whose web server only sets PHP_AUTH_USER land here, because
+		// that value is no longer trusted by default. Point the administrator at the
+		// opt-in in the log rather than on the page, and never log the client value.
+		if (!empty($_SERVER['PHP_AUTH_USER']) && ($config['auth_basic_allow_php_auth_user'] ?? false) !== true) {
+			cacti_log('AUTH: Web Basic Authentication ignored PHP_AUTH_USER. If the web server verifies the password and sets only PHP_AUTH_USER, set $auth_basic_allow_php_auth_user = true in include/config.php', false, 'AUTH');
+		}
+	} elseif (cacti_sizeof($current_user)) {
+		if ($current_user['enabled'] != 'on') {
+			$basic_error = __('Access Denied!  User account disabled.');
+		} elseif (($current_user['locked'] ?? '') === 'on') {
+			$basic_error = __('Access Denied! User account locked.');
+		} elseif (!auth_user_has_access($current_user)) {
+			$basic_error = __('You do not have access to any area of Cacti.  Contact your administrator.');
+		}
+	}
 
-			if (!auth_user_has_access($current_user)) {
-				auth_display_custom_error_message(__('You do not have access to any area of Cacti.  Contact your administrator.'));
+	// Sanitization maps several upstream names to one account, so every session
+	// is also bound to the raw upstream name recorded when it was created. A
+	// different upstream identity on the same browser session starts over.
+	$same_identity = isset($_SESSION[SESS_BASIC_AUTH_USER]) && $_SESSION[SESS_BASIC_AUTH_USER] === $username;
 
-				exit;
-			}
+	// An upstream identity with no realm 2 row is logged in as the guest account
+	// by auth_login.php, so the session row id cannot be compared with a user row.
+	// Bind that session to the upstream username recorded at login instead;
+	// otherwise every request would destroy the guest session and loop through
+	// auth_login.php's redirect.
+	$guest_session = $basic_error === '' && !cacti_sizeof($current_user)
+		&& isset($_SESSION[SESS_USER_ID])
+		&& $same_identity
+		&& get_guest_account() > 0
+		&& (int) $_SESSION[SESS_USER_ID] === get_guest_account();
 
+	$user_session = cacti_sizeof($current_user)
+		&& isset($_SESSION[SESS_USER_ID])
+		&& $same_identity
+		&& (int) $_SESSION[SESS_USER_ID] === (int) $current_user['id'];
+
+	// A Cacti session cannot outlive or replace the verified upstream identity.
+	if (isset($_SESSION[SESS_USER_ID]) && ($basic_error !== '' || (!$guest_session && !$user_session))) {
+		cacti_session_destroy();
+		cacti_session_start();
+	}
+
+	if ($basic_error !== '') {
+		auth_display_custom_error_message($basic_error);
+
+		exit;
+	}
+
+	if (cacti_sizeof($current_user)) {
+		if (!isset($_SESSION[SESS_USER_ID])) {
 			if (!cacti_auth_transition((int) $current_user['id'], 'basic_auth')) {
 				auth_display_custom_error_message(__('Access Denied! User account locked.'));
 
@@ -135,6 +182,9 @@ if ($auth_method == AUTH_METHOD_BASIC && !isset($_SESSION[SESS_USER_ID])) {
 			$_SESSION[SESS_USER_AGENT]  = $_SERVER['HTTP_USER_AGENT'];
 			$_SESSION[SESS_CLIENT_ADDR] = get_client_addr();
 
+			// Bind the session to the raw upstream name, as auth_login.php does.
+			$_SESSION[SESS_BASIC_AUTH_USER] = $username;
+
 			$client_addr = get_client_addr();
 
 			cacti_log("LOGIN: User '" . $current_user['username'] . "' authenticated via Basic Authentication from IP Address '" . $client_addr . "'", false, 'AUTH');
@@ -142,15 +192,13 @@ if ($auth_method == AUTH_METHOD_BASIC && !isset($_SESSION[SESS_USER_ID])) {
 			db_execute_prepared('INSERT IGNORE INTO user_log
 				(username, user_id, result, ip, time)
 				VALUES (?, ?, 1, ?, NOW())',
-				[$username, $current_user['id'], $_SESSION[SESS_CLIENT_ADDR]]);
-
-			// GHSA-4rmr-wvjq-qxc2: fall through to the per-page realm check below
-			// instead of returning, so a Basic Auth login still has its
-			// authorization verified for the requested page.
-		} else {
-			require_once(CACTI_PATH_BASE . '/auth_login.php');
+				[$current_user['username'], $current_user['id'], $_SESSION[SESS_CLIENT_ADDR]]);
 		}
+	} elseif (!$guest_session) {
+		require_once(CACTI_PATH_BASE . '/auth_login.php');
 	}
+
+	// GHSA-4rmr-wvjq-qxc2: retain the per-page realm check below.
 }
 
 /**
@@ -179,6 +227,25 @@ if (CACTI_WEB && isset($_SESSION[SESS_USER_ID])) {
 }
 
 /**
+ * get_guest_account() only returns an enabled guest account, so a new session
+ * is never bound to a disabled one.  End any session that was bound to the
+ * guest account before it was disabled.
+ */
+if (!empty($_SESSION[SESS_USER_ID]) && read_config_option('guest_user') != '' && get_guest_account() === 0) {
+	$disabled_guest_id = (int) db_fetch_cell_prepared("SELECT id
+		FROM user_auth
+		WHERE (username = ? OR id = ?)
+		AND enabled != 'on'",
+		[read_config_option('guest_user'), read_config_option('guest_user')]);
+
+	if ($disabled_guest_id > 0 && (int) $_SESSION[SESS_USER_ID] === $disabled_guest_id) {
+		kill_session_var(SESS_USER_ID);
+		cacti_session_destroy();
+		cacti_session_start();
+	}
+}
+
+/**
  * If the special boolean $guest_account is set for a page, then the guest
  * account can be used.  Where this may not be the case is with basic auth
  * where to enter the Cacti website, you must first have a valid account.
@@ -194,6 +261,10 @@ if (isset($guest_account)) {
 			$_SESSION[SESS_USER_ID]     = $guest_user_id;
 			$_SESSION[SESS_USER_AGENT]  = $_SERVER['HTTP_USER_AGENT'];
 			$_SESSION[SESS_CLIENT_ADDR] = get_client_addr();
+
+			// the theme and language cached before sign-in belong to no user
+			kill_session_var('selected_theme');
+			kill_session_var(SESS_USER_LANGUAGE);
 		}
 
 		$current_user = db_fetch_row_prepared('SELECT *
@@ -344,9 +415,48 @@ if (empty($_SESSION[SESS_USER_ID])) {
 		$authorized = false;
 	}
 
-	if ($realm_id != -1 && !$authorized) {
-		if (api_plugin_hook_function('custom_denied', OPER_MODE_NATIVE) == OPER_MODE_RESKIN) {
+	$plugin_disabled = api_plugin_request_is_disabled((int) $realm_id);
+
+	if ($plugin_disabled) {
+		$authorized = false;
+	}
+
+	if ($plugin_disabled || ($realm_id != -1 && !$authorized)) {
+		if (!$plugin_disabled && api_plugin_hook_function('custom_denied', OPER_MODE_NATIVE) == OPER_MODE_RESKIN) {
 			exit;
+		}
+
+		if ($plugin_disabled) {
+			if (isset($auth_json) && $auth_json == true) {
+				http_response_code(403);
+				print json_encode(
+					[
+						'status'       => '403',
+						'statusText'   => __('Plugin Disabled'),
+						'responseText' => __('This plugin is currently disabled.')
+					]
+				);
+
+				exit;
+			}
+
+			if (isset($auth_text) && $auth_text == true) {
+				http_response_code(403);
+				print __('FATAL: This plugin is currently disabled.');
+
+				exit;
+			}
+
+			if (is_page_ajax()) {
+				header('HTTP/1.1 403 ' . __('Plugin Disabled'));
+				print __('This plugin is currently disabled.') . '  ' . __('If you feel that this is an error, please contact your Cacti Administrator.');
+
+				exit;
+			}
+
+			http_response_code(403);
+		} else {
+			raise_ajax_permission_denied();
 		}
 
 		if (isset($_SERVER['HTTP_REFERER'])) {
@@ -357,18 +467,19 @@ if (empty($_SESSION[SESS_USER_ID])) {
 			$goBack = '';
 		}
 
-		raise_ajax_permission_denied();
-
 		$title_header = __('Permission Denied');
 		$title_body   = '<p>' . __('You are not permitted to access this section of Cacti.') . '</p><p>' . __('If you feel that this is an error. Please contact your Cacti Administrator.');
 
-		if ($realm_id == 26) {
+		if ($plugin_disabled) {
+			$title_header = __('Plugin Disabled');
+			$title_body   = '<p>' . __('This plugin is currently disabled.') . '</p><p>' . __('If you feel that this is an error, please contact your Cacti Administrator.');
+		} elseif ($realm_id == 26) {
 			$title_header = __('Installation In Progress');
 			$title_body   = '<p>' . __('There is an Installation or Upgrade in progress.') . '</p><p>' . __('Only Cacti Administrators with Install/Upgrade privilege may login at this time') . '</p>';
 		}
 
 		print "<!DOCTYPE html>\n";
-		print "<html>\n";
+		print '<html' . get_html_document_attributes() . ">\n";
 		print "<head>\n";
 		html_common_header($title_header);
 		print "</head>\n";

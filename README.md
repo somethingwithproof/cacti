@@ -26,6 +26,84 @@ Core capabilities include:
 
 ---
 
+## Cacti Theme
+
+![Cacti theme device inventory with synthetic monitoring data](docs/validation/images/cacti-theme-desktop.png)
+
+This browser E2E fixture contains four demo devices with response times, traffic
+measurements, and alert states. It uses the shipped Cacti theme stylesheets.
+See [theme validation](docs/validation/cacti-theme.md) for the narrow-screen
+details screenshot and reproduction commands.
+
+## Dark Theme
+
+![Dark theme inventory with seeded device measurements](docs/validation/images/dark-theme-desktop.png)
+
+The Dark browser fixture exercises keyboard focus, gradient contrast, and
+wrapped details titles using synthetic monitoring data. See
+[Dark theme validation](docs/validation/dark-theme.md) for screenshots and tests.
+
+## Deepness Theme
+
+![Deepness inventory with seeded device measurements](docs/validation/images/deepness-theme-desktop.png)
+
+The Deepness fixture checks wrapped titles and readable status messages on dark
+rows. See [Deepness theme validation](docs/validation/deepness-theme.md) for the
+narrow details screenshot and browser tests.
+
+## Midwinter Theme
+
+![Midwinter dark inventory with seeded measurements](docs/validation/images/midwinter-dark-theme-desktop.png)
+
+![Midwinter light inventory with seeded measurements](docs/validation/images/midwinter-light-theme-desktop.png)
+
+Both Midwinter palettes have browser coverage for details controls and row-state
+contrast. See [Midwinter theme validation](docs/validation/midwinter-theme.md) for
+narrow-screen screenshots and reproduction commands.
+
+## Modern Theme
+
+![Modern inventory with seeded device measurements](docs/validation/images/modern-theme-desktop.png)
+
+The Modern fixture checks keyboard focus, wrapped titles, and readable green
+gradients. See [Modern theme validation](docs/validation/modern-theme.md) for
+the narrow details screenshot and browser tests.
+
+## Paw Theme
+
+![Paw inventory with seeded device measurements](docs/validation/images/paw-theme-desktop.png)
+
+The Paw fixture checks wrapped titles and readable links across row states.
+See [Paw theme validation](docs/validation/paw-theme.md) for the narrow details
+screenshot and browser tests.
+
+## Raspberry Theme
+
+![Raspberry inventory with seeded device measurements](docs/validation/images/raspberry-theme-desktop.png)
+
+The Raspberry fixture checks wrapped titles and readable links on light and
+selected rows. See [Raspberry theme validation](docs/validation/raspberry-theme.md)
+for the narrow details screenshot and browser tests.
+
+## Sunrise Theme
+
+![Sunrise inventory with seeded device measurements](docs/validation/images/sunrise-theme-desktop.png)
+
+The Sunrise fixture checks wrapped titles and readable highlighted options.
+See [Sunrise theme validation](docs/validation/sunrise-theme.md) for the narrow
+details screenshot and browser tests.
+
+## Paper Plane Theme
+
+![Paper Plane inventory with seeded measurements](docs/validation/images/paper-plane-theme-desktop.png)
+
+The Paper Plane fixture checks wrapped titles and readable text on dark,
+alternating, hovered, and selected rows. See
+[Paper Plane theme validation](docs/validation/paper-plane-theme.md) for screenshots
+and browser tests.
+
+---
+
 ## Release Branches
 
 Cacti maintains two primary branches:
@@ -53,7 +131,7 @@ Minimum supported dependencies by branch:
 
 Notes:
 
-- RRDtool 1.9+ is recommended for newer dynamic graph features in 1.3.x.
+- RRDtool 1.10+ is recommended but not required; 1.8 remains the minimum for 1.3.x. RRDtool 1.10 includes the newer dynamic graph features that arrived in 1.9, and older releases draw the legend box of a TICK graph item over the start of its text. Cacti indents TICK legends for those releases when the RRDtool version in its settings is older than 1.10, so keep that setting matched to the installed binary.
 - A web server with PHP support is required.
 - PHP should be available as CLI or CGI for scheduled polling and maintenance scripts.
 - `php-snmp` is now fully supported. When both `php-snmp` and the Net-SNMP binaries are available, `php-snmp` is used by default; to force the Net-SNMP binaries, set `$php_snmp_support = false;` in `include/config.php`.
@@ -262,7 +340,7 @@ Thanks go to these wonderful people ([emoji key](https://allcontributors.org/doc
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/browniebraun"><img src="https://avatars.githubusercontent.com/u/5182348?v=4" width="100px;" alt="Andreas Braun"/><br /><sub><b>Andreas Braun</b></sub></a><br /><span title="Code">💻</span><span title="Documentation">📖</span><span title="Translation">🌍</span><span title="Design">🎨</span><span title="Reviewed Pull Requests">👀</span></td>
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/ddb4github"><img src="https://avatars.githubusercontent.com/u/17589018?v=4" width="100px;" alt="Jing Chen"/><br /><sub><b>Jing Chen</b></sub></a><br /><span title="Code">💻</span><span title="Security">🛡️</span><span title="Documentation">📖</span><span title="Reviewed Pull Requests">👀</span></td>
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/somethingwithproof"><img src="https://avatars.githubusercontent.com/u/341181?v=4" width="100px;" alt="Thomas Vincent"/><br /><sub><b>Thomas Vincent</b></sub></a><br /><span title="Code">💻</span><span title="Security">🛡️</span><span title="Documentation">📖</span><span title="Infrastructure">🚇</span><span title="Translation">🌍</span><span title="Tests">⚠️</span><span title="Maintenance">🚧</span><span title="Reviewed Pull Requests">👀</span></td>
-        <td align="center" valign="top" width="14.28%"><a href="https://github.com/bmfmancini"><img src="https://avatars.githubusercontent.com/u/13388748?v=4" width="100px;" alt="Sean Mancini"/><br /><sub><b>Sean Mancini</b></sub></a><br /><span title="Code">💻</span><span title="Documentation">📖</span><span title="Infrastructure">🚇</span><span title="Tests">⚠️</span><span title="Reviewed Pull Requests">👀</span></td>
+        <td align="center" valign="top" width="14.28%"><a href="https://github.com/bmfmancini"><img src="https://avatars.githubusercontent.com/u/13388748?v=4" width="100px;" alt="Sean Mancini"/><br /><sub><b>Sean Mancini</b></sub></a><br /><span title="Code">💻</span><span title="Security">🛡️</span><span title="Documentation">📖</span><span title="Infrastructure">🚇</span><span title="Tests">⚠️</span><span title="Reviewed Pull Requests">👀</span></td>
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/Linegod"><img src="https://avatars.githubusercontent.com/u/192055?v=4" width="100px;" alt="J.P. Pasnak, CD"/><br /><sub><b>J.P. Pasnak, CD</b></sub></a><br /><span title="Code">💻</span><span title="Security">🛡️</span><span title="Documentation">📖</span><span title="Translation">🌍</span><span title="Tests">⚠️</span></td>
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/BSOD2600"><img src="https://avatars.githubusercontent.com/u/5741811?v=4" width="100px;" alt="Chris Bell"/><br /><sub><b>Chris Bell</b></sub></a><br /><span title="Code">💻</span></td>
       </tr>
@@ -468,10 +546,14 @@ Thanks go to these wonderful people ([emoji key](https://allcontributors.org/doc
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/Mojo-OG"><img src="https://avatars.githubusercontent.com/u/57604549?v=4" width="100px;" alt="Mojo-OG"/><br /><sub><b>Mojo-OG</b></sub></a><br /><span title="Code">💻</span></td>
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/abdulm5"><img src="https://avatars.githubusercontent.com/u/154353563?v=4" width="100px;" alt="abdulm5"/><br /><sub><b>abdulm5</b></sub></a><br /><span title="Code">💻</span></td>
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/darkdi"><img src="https://avatars.githubusercontent.com/u/45711841?v=4" width="100px;" alt="darkdi"/><br /><sub><b>darkdi</b></sub></a><br /><span title="Code">💻</span></td>
-        <td align="center" valign="top" width="14.28%"><a href="https://github.com/alcatron"><img src="https://avatars.githubusercontent.com/u/27321443?v=4" width="100px;" alt="alcatron"/><br /><sub><b>alcatron</b></sub></a><br /><span title="Code">💻</span><span title="Reviewed Pull Requests">👀</span></td>
-        <td align="center" valign="top" width="14.28%"><a href="https://github.com/mixneko"><img src="https://avatars.githubusercontent.com/u/12106753?v=4" width="100px;" alt="mixneko"/><br /><sub><b>mixneko</b></sub></a><br /><span title="Code">💻</span></td>
+        <td align="center" valign="top" width="14.28%"><a href="https://github.com/alcatron"><img src="https://avatars.githubusercontent.com/u/27321443?v=4" width="100px;" alt="alcatron"/><br /><sub><b>alcatron</b></sub></a><br /><span title="Code">💻</span><span title="Translation">🌍</span><span title="Tests">⚠️</span><span title="Reviewed Pull Requests">👀</span></td>
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/mael-chouteau"><img src="https://avatars.githubusercontent.com/u/101983244?v=4" width="100px;" alt="mael-chouteau"/><br /><sub><b>mael-chouteau</b></sub></a><br /><span title="Code">💻</span></td>
+        <td align="center" valign="top" width="14.28%"><a href="https://github.com/mixneko"><img src="https://avatars.githubusercontent.com/u/12106753?v=4" width="100px;" alt="mixneko"/><br /><sub><b>mixneko</b></sub></a><br /><span title="Code">💻</span></td>
         <td align="center" valign="top" width="14.28%"><a href="https://github.com/andretorresdg"><img src="https://avatars.githubusercontent.com/u/43342188?v=4" width="100px;" alt="andretorresdg"/><br /><sub><b>andretorresdg</b></sub></a><br /><span title="Code">💻</span></td>
+      </tr>
+      <tr>
+        <td align="center" valign="top" width="14.28%"><a href="https://github.com/TomasVotruba"><img src="https://avatars.githubusercontent.com/u/924196?v=4" width="100px;" alt="TomasVotruba"/><br /><sub><b>TomasVotruba</b></sub></a><br /><span title="Code">💻</span></td>
+        <td align="center" valign="top" width="14.28%"><a href="https://github.com/arsalankhan786777"><img src="https://avatars.githubusercontent.com/u/56648169?v=4" width="100px;" alt="arsalankhan786777"/><br /><sub><b>arsalankhan786777</b></sub></a><br /><span title="Code">💻</span></td>
       </tr>
   </tbody>
 </table>

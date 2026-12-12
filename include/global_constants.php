@@ -181,6 +181,16 @@ define('AVAIL_SNMP_GET_SYSDESC', 5);
 define('AVAIL_SNMP_GET_NEXT', 6);
 define('AVAIL_STREAM', 7);
 
+// host.stream_availability: how a Device's Stream data combines with its own availability check
+define('STREAM_AVAIL_NONE', 0);
+define('STREAM_AVAIL_AND', 1);
+define('STREAM_AVAIL_OR', 2);
+
+// host.stream_state: whether Stream data arrives, which the Stream plugin records each polling cycle
+define('STREAM_STATE_UNKNOWN', 0);
+define('STREAM_STATE_RECEIVING', 1);
+define('STREAM_STATE_SILENT', 2);
+
 define('PING_ICMP', 1);
 define('PING_UDP', 2);
 define('PING_TCP', 3);
@@ -564,6 +574,7 @@ define('SESS_USER_REALMS', 'sess_user_realms');
 define('SESS_AUTH_NAMES', 'sess_auth_names');
 define('SESS_CLIENT_ADDR', 'sess_client_addr');
 define('SESS_CHANGE_PASSWORD', 'sess_change_password');
+define('SESS_BASIC_AUTH_USER', 'sess_basic_auth_user');
 
 /** Session Permission Constants */
 define('SESS_USER_PERMS_KEY', 'sess_user_perms_key');

@@ -24,6 +24,7 @@
 
 require('./include/auth.php');
 require_once(CACTI_PATH_LIBRARY . '/import.php');
+require_once(CACTI_PATH_LIBRARY . '/package.php');
 require_once(CACTI_PATH_LIBRARY . '/poller.php');
 require_once(CACTI_PATH_LIBRARY . '/template.php');
 require_once(CACTI_PATH_LIBRARY . '/utility.php');
@@ -35,7 +36,11 @@ use Jfcherng\Diff\Factory\RendererFactory;
 // set default action
 set_default_action();
 
-check_tmp_dir();
+// The notice for an unwritable temporary directory is a script that needs the
+// page around it, so only the actions that render no page stop here.
+if (in_array(grv('action'), ['save', 'actions', 'details', 'diff', 'verify', 'accept'], true) && check_tmp_dir() === false) {
+	exit;
+}
 
 $actions = [
 	1 => __('Import'),
@@ -68,7 +73,11 @@ switch(grv('action')) {
 		break;
 	default:
 		top_header();
-		package_import();
+
+		if (check_tmp_dir() !== false) {
+			package_import();
+		}
+
 		bottom_footer();
 
 		break;
@@ -77,25 +86,22 @@ switch(grv('action')) {
 function check_tmp_dir() : mixed {
 	if (is_tmp_writable()) {
 		return true;
-	} else {
-		?>
-		<script type='text/javascript'>
-		var mixedReasonTitle = '<?php print __('Key Generation Required to Use Tool'); ?>';
-		var mixedOnPage      = '<?php print __esc('Packaging Key Information Not Found'); ?>';
-
-		sessionMessage = {
-			message: '<?php print __('In order to use this Packaging Tool, you must first run the <b><i class="deviceUp">genkey.php</i></b> script in the cli directory.  Once that is complete, you will have a public and private key used to sign your packages.'); ?>',
-			level: MESSAGE_LEVEL_MIXED
-		};
-
-		$(function() {
-			displayMessages();
-		});
-		</script>
-		<?php
-
-		exit;
 	}
+
+	?>
+	<script type='text/javascript' <?php print CactiSecureHeaders::getNonceAttribute(); ?>>
+	var packageTmpTitle   = <?php print json_encode(__('Temporary Directory Not Writable')); ?>;
+	var packageTmpHeader  = <?php print json_encode(__('Packages Can Not Be Imported')); ?>;
+	var packageTmpMessage = <?php print json_encode(__('The web server can not write to its temporary directory.  Make that directory writable and reload this page.')); ?>;
+
+	// The page footer resets sessionMessage, so raise the notice once the page is ready.
+	$(function() {
+		raiseMessage(packageTmpTitle, packageTmpHeader, packageTmpMessage, MESSAGE_LEVEL_MIXED);
+	});
+	</script>
+	<?php
+
+	return false;
 }
 
 function form_actions() : void {
@@ -105,8 +111,8 @@ function form_actions() : void {
 	gfrv('drp_action', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^([a-zA-Z0-9_]+)$/']]);
 	gfrv('data_source_profile');
 	gfrv('package_location');
-	gfrv('remove_orphans', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/(on)/']]);
-	gfrv('replace_svalues', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/(on)/']]);
+	gfrv('remove_orphans', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^on$/']]);
+	gfrv('replace_svalues', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^on$/']]);
 
 	if (isrv('import_state')) {
 		gfrv('import_state', FILTER_VALIDATE_REGEXP, ['options' => ['regexp' => '/^[a-f0-9]{32}$/']]);
@@ -163,7 +169,7 @@ function form_actions() : void {
 						$import_packages[$file] = $file;
 					}
 				} else {
-					$import_hashes[$h['files']][] = $h['files'];
+					$import_hashes[$h['files']][] = $h['hash'];
 					$import_packages[$h['files']] = $h['files'];
 				}
 			}
@@ -209,18 +215,16 @@ function form_actions() : void {
 						$files = [];
 					}
 
+					// import_package() reads an empty list as the whole Package, so
+					// name the part that was not selected, as the upload form does.
+					if (cacti_sizeof($files) && !cacti_sizeof($hashes)) {
+						$hashes[] = 'dont import';
+					} elseif (cacti_sizeof($hashes) && !cacti_sizeof($files)) {
+						$files[] = 'dont import';
+					}
+
 					if ($data !== false) {
-						$tmp_dir = sys_get_temp_dir() . '/package' . $_SESSION[SESS_USER_ID];
-
-						if (!is_dir($tmp_dir)) {
-							if (!mkdir($tmp_dir, 0777, true)) {
-								raise_message('tmpdir_fail', __esc('Unable to create package temporary directory %s.', $tmp_dir), MESSAGE_LEVEL_ERROR);
-
-								header('Location: package_import.php?package_location=' . $package_location);
-
-								exit;
-							}
-						}
+						$tmp_dir = package_private_tmpdir();
 
 						$xmlfile = $tmp_dir . '/' . basename($filename);
 
@@ -230,9 +234,9 @@ function form_actions() : void {
 
 						if ($data !== false && cacti_sizeof($data[0])) {
 							import_display_results($data[0], [], true, true);
-							raise_message('import_success_' . md5($xmlfile), __esc('The Package %s Imported Successfully', $name), MESSAGE_LEVEL_INFO);
+							raise_message('import_success_' . md5($xmlfile), __('The Package %s Imported Successfully', $name), MESSAGE_LEVEL_INFO);
 						} else {
-							raise_message('import_fail_' . md5($xmlfile), __esc('The Package %s Import Failed', $name), MESSAGE_LEVEL_ERROR);
+							raise_message('import_fail_' . md5($xmlfile), __('The Package %s Import Failed', $name), MESSAGE_LEVEL_ERROR);
 						}
 
 						unlink($xmlfile);
@@ -334,7 +338,7 @@ function form_actions() : void {
 
 	if (cacti_sizeof($pkg_array)) {
 		if (gnrv('drp_action') == '1') { // import
-			if ($pkg_file_list != '' || $pkg_import_list != '') {
+			if ($pkg_file_list !== '' || $pkg_import_list !== '') {
 				print "<tr>
 					<td class='textArea'>
 						<p>" . __n('Click \'Continue\' to Import the following Package.', 'Click \'Continue\' to Import all following Packages.', cacti_sizeof($pkg_array)) . "</p>
@@ -342,7 +346,7 @@ function form_actions() : void {
 					</td>
 				</tr>";
 
-				if ($skp_list != '') {
+				if ($skp_list !== '') {
 					print "<tr>
 						<td class='textArea'>
 							<p>" . __n(
@@ -353,7 +357,7 @@ function form_actions() : void {
 					</tr>";
 				}
 
-				if ($pkg_file_list != '') {
+				if ($pkg_file_list !== '') {
 					print '<tr><td><div class="cactiTableTitleRow">' . __('Files to be Imported') . '</div></td></tr>';
 
 					print "<tr>
@@ -370,7 +374,7 @@ function form_actions() : void {
 					</tr>";
 				}
 
-				if ($pkg_import_list != '') {
+				if ($pkg_import_list !== '') {
 					print '<tr><td><div class="cactiTableTitleRow">' . __('Template Items to be Imported') . '</div></td></tr>';
 
 					print "<tr>
@@ -389,7 +393,7 @@ function form_actions() : void {
 					</tr>";
 				}
 
-				$save_html = "<button type='button' class='ui-button ui-corner-all ui-widget' onClick='cactiReturnTo()'>" . __esc('Cancel') . "</button><button type='submit' class='ui-button ui-corner-all ui-widget ui-state-active' title='" . __n('Import Package', 'Import Packages', cacti_sizeof($pkg_array)) . "'>" . __esc('Continue') . '</button>';
+				$save_html = "<button type='button' class='ui-button ui-corner-all ui-widget' onClick='cactiReturnTo()'>" . __esc('Cancel') . "</button><button type='submit' class='ui-button ui-corner-all ui-widget ui-state-active' title='" . __esc_n('Import Package', 'Import Packages', cacti_sizeof($pkg_array)) . "'>" . __esc('Continue') . '</button>';
 			} else {
 				raise_message('no_selection', __('You must select either a File or a Template Item to import before proceeding'), MESSAGE_LEVEL_ERROR);
 				header('Location: package_import.php');
@@ -594,15 +598,17 @@ function form_save() : void {
 		// obtain debug information if it's set
 		$data = import_package($xmlfile, $profile_id, $remove_orphans, $replace_svalues, $preview_only, false, false, $hashes, $files);
 
-		if ($preview_only) {
+		if ($preview_only && $data === false) {
+			raise_message_javascript(__('Error in Package'), __('The package "%s" download or validation failed', $package_name), __('See the cacti.log for more information.  It could be that you had either an API Key error or the package was tamered with, or the location is not available.'));
+		} elseif ($preview_only) {
 			package_prepare_import_array($templates, $files, $package_name, $xmlfile, $data);
 
 			import_display_package_data($templates, $files, $package_name, $xmlfile, $data, false);
 		} else {
 			if ($data !== false) {
-				raise_message('import_success_' . md5($xmlfile), __esc('The Package %s Imported Successfully', $package_name), MESSAGE_LEVEL_INFO);
+				raise_message('import_success_' . md5($xmlfile), __('The Package %s Imported Successfully', $package_name), MESSAGE_LEVEL_INFO);
 			} else {
-				raise_message('import_fail_' . md5($xmlfile), __esc('The Package %s Import Failed', $package_name), MESSAGE_LEVEL_ERROR);
+				raise_message('import_fail_' . md5($xmlfile), __('The Package %s Import Failed', $package_name), MESSAGE_LEVEL_ERROR);
 			}
 
 			unlink($xmlfile);
@@ -656,7 +662,7 @@ function package_file_get_contents(string $package_location, string $package_fil
 
 				$fdata = base64_decode($file['data'], true);
 
-				$ok = openssl_verify((string) $fdata, (string) $binary_signature, $public_key, OPENSSL_ALGO_SHA256);
+				$ok = import_public_key_meets_minimum($public_key) ? openssl_verify((string) $fdata, (string) $binary_signature, $public_key, OPENSSL_ALGO_SHA256) : 0;
 
 				if ($ok != 1) {
 					$fdata = false;
@@ -675,11 +681,7 @@ function package_file_get_contents(string $package_location, string $package_fil
 		$data = get_repo_file($package_location, $package_file, true);
 
 		if ($data !== false) {
-			$tmp_dir = sys_get_temp_dir() . '/package' . $_SESSION[SESS_USER_ID];
-
-			if (!is_dir($tmp_dir)) {
-				mkdir($tmp_dir);
-			}
+			$tmp_dir = package_private_tmpdir();
 
 			$binary_signature = '';
 
@@ -699,7 +701,7 @@ function package_file_get_contents(string $package_location, string $package_fil
 
 					$fdata = base64_decode($file['data'], true);
 
-					$ok = openssl_verify((string) $fdata, (string) $binary_signature, $public_key, OPENSSL_ALGO_SHA256);
+					$ok = import_public_key_meets_minimum($public_key) ? openssl_verify((string) $fdata, (string) $binary_signature, $public_key, OPENSSL_ALGO_SHA256) : 0;
 
 					if ($ok != 1) {
 						$fdata = false;
@@ -745,6 +747,27 @@ function package_diff_file() : void {
 		return;
 	}
 
+	/* A package only ever carries files under scripts/ and resource/, so the
+	 * diff against the installed copy is meaningful only there.  Confining it to
+	 * those two subtrees keeps unrelated in-tree files out of the preview. */
+	$within_package_roots = false;
+
+	foreach (['scripts', 'resource'] as $root) {
+		$resolved_root = realpath(CACTI_PATH_BASE . '/' . $root);
+
+		if ($resolved_root !== false && str_starts_with($target . DIRECTORY_SEPARATOR, $resolved_root . DIRECTORY_SEPARATOR)) {
+			$within_package_roots = true;
+
+			break;
+		}
+	}
+
+	if (!$within_package_roots) {
+		print __('Invalid filename specified.');
+
+		return;
+	}
+
 	$differOptions = [
 		'ignoreWhitespace' => true,
 		'ignoreCase'       => false
@@ -781,6 +804,10 @@ function package_diff_file() : void {
 }
 
 function package_verify_key() : void {
+	// Every response of this action is JSON. Say so, or a browser that opens
+	// the address directly renders the text as a page.
+	header('Content-Type: application/json; charset=utf-8');
+
 	$package_location = gfrv('package_location');
 
 	$failed = [];
@@ -802,11 +829,7 @@ function package_verify_key() : void {
 				$data = get_repo_file($package_location, $filename, true);
 
 				if ($data !== false) {
-					$tmp_dir = sys_get_temp_dir() . '/package' . $_SESSION[SESS_USER_ID];
-
-					if (!is_dir($tmp_dir)) {
-						mkdir($tmp_dir);
-					}
+					$tmp_dir = package_private_tmpdir();
 
 					$xmlfile = $tmp_dir . '/' . basename($filename);
 
@@ -827,7 +850,7 @@ function package_verify_key() : void {
 					print json_encode(
 						[
 							'title'   => __('Repo File Missing or Damaged'),
-							'message' => __('The Repo \'%s\' is NOT Reachable at the URL Location in the package.manifest.', $package_name),
+							'message' => __('The Repo \'%s\' is NOT Reachable at the URL Location in the package.manifest.', htmle($package_name)),
 							'header'  => __('Something is wrong with your Package Repository'),
 							'status'  => 'fileerror'
 						]
@@ -898,7 +921,7 @@ function package_accept_key() : void {
 	// Trusting a new signer is a Package Management (realm 29) decision,
 	// distinct from the Import Templates (realm 17) permission that gates
 	// this page as a whole.
-	if (!is_realm_allowed(29)) {
+	if (!auth_authorize('realm', 29)) {
 		raise_message('permission_denied');
 		header('Location: package_import.php');
 
@@ -926,11 +949,7 @@ function package_accept_key() : void {
 				$data = get_repo_file($package_location, $filename, true);
 
 				if ($data !== false) {
-					$tmp_dir = sys_get_temp_dir() . '/package' . $_SESSION[SESS_USER_ID];
-
-					if (!is_dir($tmp_dir)) {
-						mkdir($tmp_dir);
-					}
+					$tmp_dir = package_private_tmpdir();
 
 					$xmlfile = $tmp_dir . '/' . basename($filename);
 
@@ -940,7 +959,7 @@ function package_accept_key() : void {
 
 					unlink($xmlfile);
 				} else {
-					raise_message('repo_missing', __esc('The Repo \'%s\' is NOT Reachable at the URL Location or the package.manifest file is missing.', $repo['name']), MESSAGE_LEVEL_WARN);
+					raise_message('repo_missing', __('The Repo \'%s\' is NOT Reachable at the URL Location or the package.manifest file is missing.', $repo['name']), MESSAGE_LEVEL_WARN);
 					header('Location: package_import.php');
 
 					exit;
@@ -983,11 +1002,7 @@ function package_get_details() : void {
 			$data = get_repo_file($package_location, $filename, false);
 
 			if ($data !== false) {
-				$tmp_dir = sys_get_temp_dir() . '/package' . $_SESSION[SESS_USER_ID];
-
-				if (!is_dir($tmp_dir)) {
-					mkdir($tmp_dir);
-				}
+				$tmp_dir = package_private_tmpdir();
 
 				$xmlfile = $tmp_dir . '/' . basename($filename);
 
@@ -1003,7 +1018,13 @@ function package_get_details() : void {
 
 				$data = import_package($xmlfile, $profile_id, $remove_orphans, $replace_svalues, $preview);
 
-				package_prepare_import_array($templates, $files, $package_name, $filename, $data);
+				if ($data === false) {
+					raise_message_javascript(__('Error in Package'), __('The package "%s" download or validation failed', $package_name), __('See the cacti.log for more information.  It could be that you had either an API Key error or the package was tamered with, or the location is not available.'));
+
+					$data = [];
+				} else {
+					package_prepare_import_array($templates, $files, $package_name, $filename, $data);
+				}
 
 				unlink($xmlfile);
 			} else {
@@ -1018,13 +1039,17 @@ function package_get_details() : void {
 }
 
 function import_validate_public_key(string $xmlfile, bool $accept = false) : mixed {
-	$public_key1 = get_public_key_sha1();
-	$public_key2 = get_public_key_sha256();
-
 	$info = import_get_package_info($xmlfile);
 
 	if ($info !== false) {
 		if ($info['pubkey'] != '') {
+			// A weak key is never stored, and one stored before the floor
+			// existed is no longer reported as accepted.  This also keeps the
+			// legacy 512-bit Cacti key out of the comparison below.
+			if (!import_public_key_meets_minimum($info['pubkey'])) {
+				return false;
+			}
+
 			$insert = false;
 
 			$accepted = db_fetch_cell_prepared('SELECT COUNT(*)
@@ -1036,11 +1061,15 @@ function import_validate_public_key(string $xmlfile, bool $accept = false) : mix
 				return $info['pubkey'];
 			}
 
-			if ($public_key1 == $info['pubkey']) {
-				$insert = true;
-			} elseif ($public_key2 == $info['pubkey']) {
-				$insert = true;
-			} elseif ($accept) {
+			// The built in key is trusted without a stored row, and the author
+			// details beside it come from a file whose signature is not checked yet.
+			// Shipped Packages carry the key with a trailing newline, so compare it
+			// trimmed.  The legacy 512-bit key was refused by the floor above.
+			if (is_cacti_public_key($info['pubkey'])) {
+				return $info['pubkey'];
+			}
+
+			if ($accept) {
 				$insert = true;
 			}
 
@@ -1108,7 +1137,7 @@ function import_display_package_data(array $templates, array $files, string $pac
 
 		form_selectable_ecell($details['author'], $id);
 		form_selectable_ecell($details['email'], $id);
-		form_selectable_cell($details['homepage'], $id);
+		form_selectable_ecell($details['homepage'], $id);
 
 		form_end_row();
 
@@ -1158,12 +1187,13 @@ function import_display_package_data(array $templates, array $files, string $pac
 					$s = trim($s);
 
 					if ($s == 'differences') {
-						$url = 'package_import.php' .
-							'?action=diff' .
-							'&package_location=' . grv('package_location') .
-							'&package_file=' . $file_package_file .
-							'&package_name=' . $file_package_name .
-							'&filename=' . str_replace(CACTI_PATH_BASE . '/', '', $pfile);
+						$url = 'package_import.php?' . http_build_query([
+							'action'           => 'diff',
+							'package_location' => grv('package_location'),
+							'package_file'     => $file_package_file,
+							'package_name'     => $file_package_name,
+							'filename'         => str_replace(CACTI_PATH_BASE . '/', '', $pfile),
+						], '', '&', PHP_QUERY_RFC3986);
 
 						$nstatus .= ($nstatus != '' ? ', ' : '') .
 							"<a class='diffme linkEditMain' href='" . htmle($url) . "'>" . __('Differences') . '</a>';
@@ -1272,7 +1302,7 @@ function import_display_package_data(array $templates, array $files, string $pac
 				$diff_array   = [];
 				$orphan_array = [];
 
-				foreach ($detail['vals'] as $package => $diffs) {
+				foreach ($detail['vals'] as $diffs) {
 					if (isset($diffs['differences'])) {
 						foreach ($diffs['differences'] as $item) {
 							$diff_array[$item] = $item;
@@ -1291,7 +1321,7 @@ function import_display_package_data(array $templates, array $files, string $pac
 				}
 
 				if (cacti_sizeof($orphan_array)) {
-					$diff_details .= ($diff_details != '' ? '<br>' : '') . __('Orphans') . '<br>' . implode('<br>', $orphan_array);
+					$diff_details .= ($diff_details != '' ? '<br>' : '') . __('Orphans') . '<br>' . implode('<br>', array_map(html_escape(...), $orphan_array));
 				}
 
 				form_selectable_cell($diff_details, $id, '', 'white-space:pre-wrap');
@@ -1348,7 +1378,7 @@ function import_display_package_data(array $templates, array $files, string $pac
 
 				$('#dialog').dialog({
 					autoOpen: true,
-					title: '<?php print __('File Differences for: '); ?>' + filename,
+					title: <?php print cacti_js_encode(__('File Differences for: ')); ?> + filename,
 					width: '60%',
 					maxWidth: '90%',
 					maxHeight: 600
@@ -1512,7 +1542,7 @@ function get_import_form(int $repo_id, int $default_profile) : array {
 		]
 	];
 
-	if ($repo_id == 0) {
+	if ($repo_id === 0) {
 		return array_merge($form, $form2);
 	} else {
 		return $form2;
@@ -1821,14 +1851,7 @@ function package_import() : void {
 						}
 					});
 				} else if (data.status == 'fileerror') {
-					var mixedReasonTitle = data.title;
-					var mixedOnPage      = data.header;
-					sessionMessage   = {
-						message: data.message,
-						level: MESSAGE_LEVEL_MIXED
-					};
-
-					displayMessages();
+					raiseMessage(data.title, data.header, data.message, MESSAGE_LEVEL_MIXED);
 				} else if ($('#package_location').val() != '0') {
 					packagesChanged();
 				}
@@ -1964,67 +1987,65 @@ function form_dialog_box() : void {
 }
 
 function get_repo_file(string $repo_id, string $filename = 'package.manifest', bool $javascript = false) : mixed {
+	// The manifest is not signed, so a file name taken from it must name a
+	// file directly inside the repository.
+	if (!package_repo_filename_valid($filename)) {
+		cacti_log('WARNING: Package Repository file name rejected: ' . $filename, false, 'IMPORT');
+
+		return false;
+	}
+
 	$repo = db_fetch_row_prepared('SELECT *
 		FROM package_repositories
 		WHERE id = ?',
 		[$repo_id]);
 
-	if (cacti_sizeof($repo)) {
+	if (is_array($repo) && cacti_sizeof($repo)) {
 		if ($repo['repo_type'] == 0) { // GitHub
 			$repoloc = str_replace('github.com', 'raw.githubusercontent.com', $repo['repo_location']);
 			$file    = $repoloc . '/' . $repo['repo_branch'] . '/' . $filename;
 
 			if ($repo['repo_api_key'] != '') {
-				$options = [
-					'https' => [
-						'method'  => 'GET',
-						'header'  => 'Authorization: Bearer ' . $repo['repo_api_key']
-					]
-				];
-
-				$context  = stream_context_create($options);
+				$http_options = ['headers' => ['Authorization: Bearer ' . $repo['repo_api_key']]];
 			} else {
-				$options = [
-					'https' => [
-						'method'  => 'GET',
-					]
-				];
-
-				$context  = stream_context_create($options);
+				$http_options = [];
 			}
 
-			$data = file_get_contents($file, false, $context);
+			$result = cacti_http('GET', $file, $http_options);
+
+			$data = ($result['success'] ? $result['body'] : '');
 
 			if ($data != '') {
 				return $data;
 			}
 
 			if (!$javascript) {
-				raise_message('repo_missing', __esc('The Repo \'%s\' is NOT Reachable on GitHub or the \'%s\' file is missing or it could be an invalid branch.  Valid Package Locations are normally: https://github.com/Author/RepoName/.', $repo['name'], $filename), MESSAGE_LEVEL_ERROR);
+				raise_message('repo_missing', __('The Repo \'%s\' is NOT Reachable on GitHub or the \'%s\' file is missing or it could be an invalid branch.  Valid Package Locations are normally: https://github.com/Author/RepoName/.', $repo['name'], $filename), MESSAGE_LEVEL_ERROR);
 			}
 		} elseif ($repo['repo_type'] == 2) { // Direct URL
 			$file = $repo['repo_location'] . '/' . $filename;
 
-			$context = [
-				'ssl' => [
-					'verify_peer'      => true,
-					'verify_peer_name' => true,
-				],
-			];
+			$result = cacti_http('GET', $file);
 
-			$data = file_get_contents($file, false, stream_context_create($context));
+			$data = ($result['success'] ? $result['body'] : '');
 
 			if ($data != '') {
 				return $data;
 			}
 
 			if (!$javascript) {
-				raise_message('repo_missing', __esc('The Repo \'%s\' is NOT Reachable at the URL Location or the package.manifest file is missing.', $repo['name']), MESSAGE_LEVEL_ERROR);
+				raise_message('repo_missing', __('The Repo \'%s\' is NOT Reachable at the URL Location or the package.manifest file is missing.', $repo['name']), MESSAGE_LEVEL_ERROR);
 			}
 		} else { // Server Directory
-			$file = $repo['repo_location'] . '/' . $filename;
+			// Symlinks are allowed as long as the resolved file stays inside the repository directory.
+			$base = realpath($repo['repo_location']);
+			$file = ($base === false || str_contains($filename, "\0")) ? false : realpath($base . '/' . $filename);
 
-			if (file_exists($file)) {
+			if ($file !== false && !cacti_path_is_within($file, $base)) {
+				$file = false;
+			}
+
+			if ($file !== false && is_file($file)) {
 				$data = file_get_contents($file);
 
 				if ($data != '') {
@@ -2032,10 +2053,10 @@ function get_repo_file(string $repo_id, string $filename = 'package.manifest', b
 				}
 
 				if (!$javascript) {
-					raise_message('repo_exists', __esc('The Repo \'%s\' is Reachable on the Local Cacti Server.  But not data returned from the manifest file.', $repo['name']), MESSAGE_LEVEL_ERROR);
+					raise_message('repo_exists', __('The Repo \'%s\' is Reachable on the Local Cacti Server.  But not data returned from the manifest file.', $repo['name']), MESSAGE_LEVEL_ERROR);
 				}
 			} elseif (!$javascript) {
-				raise_message('repo_missing', __esc('The Repo \'%s\' is NOT Reachable on the Local Cacti Server or the package.manifest file is missing.', $repo['name']), MESSAGE_LEVEL_ERROR);
+				raise_message('repo_missing', __('The Repo \'%s\' is NOT Reachable on the Local Cacti Server or the package.manifest file is missing.', $repo['name']), MESSAGE_LEVEL_ERROR);
 			}
 		}
 	}
@@ -2050,10 +2071,9 @@ function get_repo_manifest_file(string $repo_id) : string {
 function is_tmp_writable() : bool {
 	$tmp_dir  = sys_get_temp_dir();
 	$tmp_len  = strlen($tmp_dir);
-	$tmp_dir .= ($tmp_len !== 0 && substr($tmp_dir, -$tmp_len) === '/') ? '' : '/';
-	$is_tmp   = is_resource_writable($tmp_dir);
+	$tmp_dir .= ($tmp_len !== 0 && str_ends_with($tmp_dir, '/')) ? '' : '/';
 
-	return $is_tmp;
+	return is_resource_writable($tmp_dir);
 }
 
 function package_prepare_import_array(array &$templates, array &$files, string $package_name, string $package_filename, array $import_info) : void {
@@ -2090,7 +2110,7 @@ function package_prepare_import_array(array &$templates, array &$files, string $
 				continue;
 			}
 
-			foreach ($type_array as $index => $vals) {
+			foreach ($type_array as $vals) {
 				$hash = $vals['hash'];
 
 				if (!isset($templates[$hash])) {

@@ -23,6 +23,7 @@
 */
 
 include_once(__DIR__ . '/../lib/poller.php');
+include_once(__DIR__ . '/../lib/log_retention.php');
 
 class Installer implements JsonSerializable {
 	const EXIT_DB_EMPTY = 1;
@@ -108,7 +109,9 @@ class Installer implements JsonSerializable {
 	private array $locales;
 	private string $language;
 	private array $tables;
-	private string $runtime;
+	// background.php builds the Installer without a Runtime, and setRuntime()
+	// leaves the property untouched for unknown values, so it needs a default.
+	private string $runtime = 'unknown';
 	private array $errors;
 	private int $profile;
 	private mixed $automationMode     = null;
@@ -410,8 +413,6 @@ class Installer implements JsonSerializable {
 	 * setDefaults - apply default values from array object
 	 *
 	 * @param array $install_params - optional key/value array where key matches
-	 *
-	 * @return void
 	 */
 	private function setDefaults($install_params = []) : void {
 		$this->tables = $this->getTables();
@@ -486,13 +487,9 @@ class Installer implements JsonSerializable {
 	 * @param string $section Title of section causing a problem
 	 * @param string $item    Individual item that caused the problem
 	 * @param mixed  $text    Descriptive text of the error
-	 *
-	 * @return void
 	 */
 	public function addError(int $step, string $section, string $item, mixed $text = false) : void {
-		if (!isset($this->errors[$section])) {
-			$this->errors[$section] = [];
-		}
+		$this->errors[$section] ??= [];
 
 		if ($text === false) {
 			$this->errors[$section][] = $item;
@@ -515,8 +512,6 @@ class Installer implements JsonSerializable {
 	 * setProgress() - set the progress point of Installer::STEP_INSTALL
 	 *
 	 * @param int $param_progress One of Installer::PROGRESS_ constants
-	 *
-	 * @return void
 	 */
 	private function setProgress(int $param_progress) : void {
 		log_install_medium('', "Progress: $param_progress");
@@ -535,7 +530,7 @@ class Installer implements JsonSerializable {
 	private function sanitizeRRDVersion(string $param_rrdver = '', string $default_version = '') : string {
 		$rrdver = $default_version;
 
-		if ($param_rrdver != '') {
+		if ($param_rrdver !== '') {
 			log_install_debug('rrdversion', 'sanitizeRRDVersion() - Checking for version string');
 
 			if (preg_match("/(?:version|v)*\s*((?:[0-9]+\.?)+)/i", $param_rrdver, $matches)) {
@@ -649,11 +644,9 @@ class Installer implements JsonSerializable {
 	 *
 	 * @param string $param_runtime Default is 'unknown', acceptable modes are 'Cli'
 	 *                              and 'Json'.
-	 *
-	 * @return void
 	 */
 	public function setRuntime(string $param_runtime = 'unknown') : void {
-		if ($param_runtime == 'Web' || $param_runtime == 'Cli' || $param_runtime == 'Json') {
+		if ($param_runtime === 'Web' || $param_runtime === 'Cli' || $param_runtime === 'Json') {
 			$this->runtime = $param_runtime;
 		} else {
 			$this->addError(Installer::STEP_WELCOME, '', 'Failed to apply specified runtime');
@@ -684,8 +677,6 @@ class Installer implements JsonSerializable {
 	 *
 	 * @param string $param_language Must be a valid language which is returned from
 	 *                               apply_locale() function located in Core
-	 *
-	 * @return void
 	 *
 	 * Errors: will add an error at STEP_WELCOME if invalid language.
 	 */
@@ -718,8 +709,6 @@ class Installer implements JsonSerializable {
 	 *
 	 * @param $string param_eula Valid values are 'Accepted', 'True'
 	 *
-	 * @return void
-	 *
 	 * Errors: will add an error at STEP_WELCOME if not accepted.
 	 */
 	private function setEula(string $param_eula = '') : void {
@@ -741,8 +730,6 @@ class Installer implements JsonSerializable {
 	/**
 	 * getRRDVersion() - gets the RRDVersion from the system or if overridden
 	 * during the installer, from the installer option
-	 *
-	 * @return string
 	 */
 	private function getRRDVersion() : string {
 		$rrdver = read_config_option('install_rrdtool_version', true);
@@ -768,8 +755,6 @@ class Installer implements JsonSerializable {
 	/**
 	 * setCSRFSecret() - Initializes the csrf secret file for
 	 * csrf protection.
-	 *
-	 * @return void
 	 */
 	private function setCSRFSecret() : void {
 		$this->setProgress(Installer::PROGRESS_CSRF_BEGIN);
@@ -859,13 +844,11 @@ class Installer implements JsonSerializable {
 	 *
 	 * @param string $param_theme A valid theme which must exist in /include/themes/
 	 *
-	 * @return void
-	 *
 	 * Errors: will add an error at STEP_BINARY_WELCOME if invalid theme
 	 * was detected.
 	 */
 	private function setTheme(string $param_theme = '') : void {
-		if ($param_theme != '') {
+		if ($param_theme !== '') {
 			log_install_medium('theme', 'Checking theme: ' . $param_theme);
 			$themePath = CACTI_PATH_INCLUDE . '/themes/' . $param_theme . '/main.css';
 
@@ -917,8 +900,6 @@ class Installer implements JsonSerializable {
 	 * against $this->paths
 	 *
 	 * @param array $param_paths A list of paths
-	 *
-	 * @return void
 	 *
 	 * Errors: will add an error to STEP_BINARY_LOCATIONS if a problem is
 	 * found with the value.
@@ -1003,8 +984,6 @@ class Installer implements JsonSerializable {
 	 * default once installation has been completed.  It is
 	 * also used by the package installation to attribute
 	 * the installed packages to this collector
-	 *
-	 * @return int
 	 */
 	private function getProfile() : int {
 		$db_profile = read_config_option('install_profile', true);
@@ -1055,27 +1034,30 @@ class Installer implements JsonSerializable {
 	/**
 	 * getAutomationMode() - Gets the automation mode option, if not found
 	 * uses the system default
-	 *
-	 * @return int
 	 */
 	public function getAutomationMode() : int {
 		$enabled = read_config_option('install_automation_mode', true);
 
 		log_install_debug('automation', 'automation_mode: ' . clean_up_lines($enabled));
 
-		if ($enabled == null && db_table_exists('automation_networks')) {
-			$row = db_fetch_row('SELECT id, enabled FROM automation_networks LIMIT 1');
-
-			log_install_debug('automation', 'Network data: ' . clean_up_lines(var_export($row, true)));
-
+		if ($enabled == null) {
+			// A 0.8.x database has neither the setting nor the table, so fall back to the default
 			$enabled = 0;
 
-			if (!empty($row)) {
-				if ($row['enabled'] == 'on') {
-					$enabled = 1;
+			if (db_table_exists('automation_networks')) {
+				$row = db_fetch_row('SELECT id, enabled FROM automation_networks LIMIT 1');
+
+				log_install_debug('automation', 'Network data: ' . clean_up_lines(var_export($row, true)));
+
+				if (!empty($row)) {
+					if ($row['enabled'] == 'on') {
+						$enabled = 1;
+					}
 				}
 			}
 		}
+
+		$enabled = (int) $enabled;
 
 		log_install_medium('automation', "getAutomationMode() returns '$enabled'");
 
@@ -1087,8 +1069,6 @@ class Installer implements JsonSerializable {
 	 * be enabled or disabled by default.
 	 *
 	 * @param int $param_mode Must be a valid true or false value
-	 *
-	 * @return void
 	 *
 	 * Errors: will add an error to STEP_PROFILE_AND_AUTOMATION if an
 	 * invalid value is passed.
@@ -1106,8 +1086,6 @@ class Installer implements JsonSerializable {
 	/**
 	 * getAutomationOverride() - gets whether the automation snmp options
 	 * are being overridden.
-	 *
-	 * @return string
 	 */
 	public function getAutomationOverride() : string {
 		return (string) read_config_option('install_automation_override', true);
@@ -1118,8 +1096,6 @@ class Installer implements JsonSerializable {
 	 * be overwritten by the SnmpOptions provided.
 	 *
 	 * @param string $param_override Must be a valid true or false value
-	 *
-	 * @return void
 	 *
 	 * Errors: will add an error to STEP_PROFILE_AND_AUTOMATION if an
 	 * invalid value is passed.
@@ -1140,8 +1116,6 @@ class Installer implements JsonSerializable {
 	 *
 	 * @param string $param_interval A value that must exist in the system global
 	 *                               variables $cron_intervals.
-	 *
-	 * @return void
 	 *
 	 * Errors: will set an error in STEP_PROFILE_AND_AUTOMATION when an
 	 * invalid value is passed.
@@ -1200,8 +1174,6 @@ class Installer implements JsonSerializable {
 	 *                            by cacti_pton().  If the return value is false, it is
 	 *                            considered invalid
 	 *
-	 * @return void
-	 *
 	 * Errors: will add an error to STEP_PROFILE_AND_AUTOMATION if an invalid value is passed
 	 */
 	private function setAutomationRange(string $param_range = '') : void {
@@ -1259,8 +1231,6 @@ class Installer implements JsonSerializable {
 	 *
 	 * Errors: will add an error to STEP_PROFILE_AND_AUTOMATION if an
 	 * invalid value is passed
-	 *
-	 * @return void
 	 */
 	private function setSnmpOptions($param_snmp_options = []) : void {
 		global $fields_snmp_item_with_retry;
@@ -1421,7 +1391,7 @@ class Installer implements JsonSerializable {
 			WHERE hash IN ($placeholders)",
 			$hashes);
 
-		return array_map('intval', array_rekey($templates, 'hash', 'id'));
+		return array_map(intval(...), array_rekey($templates, 'hash', 'id'));
 	}
 
 	/**
@@ -1629,8 +1599,6 @@ class Installer implements JsonSerializable {
 	/**
 	 * getTables() - gets a list of tables that require conversion to
 	 * mb4_unicode_utf8.
-	 *
-	 * @return array
 	 */
 	private function getTables() : array {
 		$known_tables = install_setup_get_tables();
@@ -1674,8 +1642,6 @@ class Installer implements JsonSerializable {
 	 * @param array $param_tables Array of table names
 	 *
 	 * Errors: does not add errors as a table may not be present in the
-	 *
-	 * @return void
 	 */
 	private function setTables(array $param_tables = []) : void {
 		$known_tables  = install_setup_get_tables();
@@ -1804,8 +1770,6 @@ class Installer implements JsonSerializable {
 	 * @param int $param_mode The mode to set, must be one of the MODE_ constants
 	 *
 	 * Errors: will add an error when an invalid value is passed
-	 *
-	 * @return void
 	 */
 	private function setMode(int $param_mode = 0) : void {
 		if (intval($param_mode) > Installer::MODE_NONE && intval($param_mode) <= Installer::MODE_DOWNGRADE) {
@@ -1836,8 +1800,6 @@ class Installer implements JsonSerializable {
 	 * setStep() - sets the current step
 	 *
 	 * @param int $param_step Must be a valid value as defined by STEP_ constants
-	 *
-	 * @return void
 	 */
 	private function setStep(int $param_step = -1) : void {
 		$step = Installer::STEP_WELCOME;
@@ -1885,7 +1847,7 @@ class Installer implements JsonSerializable {
 	}
 
 	private function setAdminEmailAddress(string $admin_email_address = '') : void {
-		if ($admin_email_address != '') {
+		if ($admin_email_address !== '') {
 			if (filter_var($admin_email_address, FILTER_VALIDATE_EMAIL)) {
 				db_execute_prepared('UPDATE user_auth
 					SET email_address = ?
@@ -1904,9 +1866,7 @@ class Installer implements JsonSerializable {
 	}
 
 	private function getAdminEmailAddress() : mixed {
-		$admin_email_address = db_fetch_cell("SELECT email_address FROM user_auth WHERE username = 'admin' LIMIT 1");
-
-		return $admin_email_address;
+		return db_fetch_cell("SELECT email_address FROM user_auth WHERE username = 'admin' LIMIT 1");
 	}
 
 	// Some utility functions
@@ -1981,7 +1941,7 @@ class Installer implements JsonSerializable {
 		return (isset($rdatabase_default) &&
 			isset($rdatabase_username) &&
 			isset($rdatabase_hostname) &&
-			isset($rdatabase_port)) ? true : false;
+			isset($rdatabase_port));
 	}
 
 	public function exitWithReason(mixed $reason) : string {
@@ -2165,7 +2125,6 @@ class Installer implements JsonSerializable {
 			case Installer::STEP_INSTALL:
 				return $this->processStepInstall();
 			case Installer::STEP_ERROR:
-				return $this->processStepComplete();
 			case Installer::STEP_COMPLETE:
 				return $this->processStepComplete();
 			default:
@@ -2691,7 +2650,7 @@ class Installer implements JsonSerializable {
 		}
 
 		foreach ($this->paths as $name => $array) {
-			$class = ($class == 'even' ? 'odd' : 'even');
+			$class = ($class === 'even' ? 'odd' : 'even');
 
 			$current_value = '';
 
@@ -3505,6 +3464,13 @@ class Installer implements JsonSerializable {
 
 			// Remove integrated plugin references only after a successful install.
 			api_plugin_uninstall_integrated();
+
+			// The upgrade may leave tables to copy back in the background.
+			if (log_retention_pending_tables() !== []) {
+				raise_message('log_retention_copy', log_retention_notice(), MESSAGE_LEVEL_INFO);
+
+				$output .= Installer::sectionNormal(html_escape(log_retention_notice()));
+			}
 		} elseif ($this->stepCurrent == Installer::STEP_ERROR) {
 			$output = Installer::sectionTitleError();
 			$output .= Installer::sectionNormal(__('Your Cacti Server v%s has been installed/updated with errors', CACTI_VERSION_BRIEF_FULL));
@@ -3651,8 +3617,6 @@ class Installer implements JsonSerializable {
 	 * include/vendor tree.  A missing or failing composer is never fatal:
 	 * the vendor tree was complete enough to boot the installer, so the
 	 * outcome is logged and the install continues.
-	 *
-	 * @return void
 	 */
 	private function refreshVendorDependencies() : void {
 		$composer = read_config_option('path_composer', true);
@@ -3661,12 +3625,25 @@ class Installer implements JsonSerializable {
 			return;
 		}
 
-		// composer refuses to run without a home for its cache
+		/* Composer refuses to run without a home for its configuration and
+		   cache.  The shared temporary directory is writable by every local
+		   user, so the fallback is a directory under the Cacti cache path that
+		   only the web server user can read or write.  That keeps the package
+		   cache in use instead of passing --no-cache, which still reads the
+		   Composer configuration from the home directory. */
 		if (getenv('COMPOSER_HOME') == '' && getenv('HOME') == '') {
-			putenv('COMPOSER_HOME=' . sys_get_temp_dir() . '/cacti-composer');
+			$home = self::composerHome(CACTI_PATH_CACHE);
+
+			if ($home === false) {
+				log_install_always('', __('WARNING: Composer needs a private directory at %s that the web server user can create and own with mode 0700.  Run \'composer install --no-dev\' from the Cacti directory manually.', CACTI_PATH_CACHE . '/composer'));
+
+				return;
+			}
+
+			putenv('COMPOSER_HOME=' . $home);
 		}
 
-		$command = [$composer, 'install', '--no-interaction', '--working-dir=' . CACTI_PATH_BASE];
+		$command = self::composerInstallCommand($composer);
 		$result  = $this->runCommand([...$command, '--dry-run']);
 		$check   = implode(PHP_EOL, $result['output']);
 
@@ -3722,6 +3699,70 @@ class Installer implements JsonSerializable {
 		} else {
 			log_install_always('', __('Composer dependencies refreshed.'));
 		}
+	}
+
+	/**
+	 * Builds the composer install command for the vendor refresh.  Only the
+	 * production packages are installed, from dist archives, and Composer
+	 * plugins and package scripts do not run as the web server user.
+	 *
+	 * @param string $composer The configured composer binary.
+	 *
+	 * @return list<string> The command and its arguments, without --dry-run.
+	 */
+	private static function composerInstallCommand(string $composer) : array {
+		return [
+			$composer,
+			'install',
+			'--no-interaction',
+			'--no-dev',
+			'--no-plugins',
+			'--no-scripts',
+			'--prefer-dist',
+			'--working-dir=' . CACTI_PATH_BASE,
+		];
+	}
+
+	/**
+	 * Returns the private Composer home under the Cacti cache path, creating
+	 * it with mode 0700 when it does not exist.
+	 *
+	 * @param string $cache_path The Cacti cache directory.
+	 *
+	 * @return string|false The directory, or false when it is a link, not a
+	 *                      directory, owned by another user, or cannot be
+	 *                      restricted to its owner.
+	 */
+	private static function composerHome(string $cache_path) : string|false {
+		$home = rtrim($cache_path, '/') . '/composer';
+
+		if (!file_exists($home) && !is_link($home) && !@mkdir($home, 0700)) {
+			return false;
+		}
+
+		clearstatcache(true, $home);
+
+		if (is_link($home) || !is_dir($home)) {
+			return false;
+		}
+
+		// Windows has no owner or mode bits to check
+		if (CACTI_SERVER_OS == 'win32') {
+			return $home;
+		}
+
+		// lstat() so a link swapped in after the checks above is not followed
+		$stat = lstat($home);
+
+		if ($stat === false || ($stat['mode'] & 0170000) !== 0040000 || (function_exists('posix_geteuid') && $stat['uid'] !== posix_geteuid())) {
+			return false;
+		}
+
+		if (($stat['mode'] & 0077) !== 0 && !chmod($home, 0700)) {
+			return false;
+		}
+
+		return $home;
 	}
 
 	private function install() : void {
@@ -3886,7 +3927,7 @@ class Installer implements JsonSerializable {
 				if (!empty($package)) {
 					set_install_config_option('install_updated', microtime(true));
 
-					$result = import_package($path . $package, $this->profile, false, false, false, false, true, [], []);
+					$result = import_package($path . $package, $this->profile, false, false, false, false, true, [], [], true);
 
 					if ($this->packageImportSucceeded($result)) {
 						log_install_always('', __('Import of Package #%s \'%s\' under Profile \'%s\' succeeded', $i, $package, $this->profile));
@@ -3949,14 +3990,19 @@ class Installer implements JsonSerializable {
 
 	/**
 	 * Validate both the XML import and every package file handoff.
+	 *
+	 * A file is handed off when it was written, or when the installer kept the
+	 * copy shipped with this release in place of the one embedded in the package.
 	 */
 	private function packageImportSucceeded(mixed $result) : bool {
 		if (!is_array($result) || !array_key_exists(1, $result) || !is_array($result[1])) {
 			return false;
 		}
 
+		$handed_off = [__('written'), __('kept existing')];
+
 		foreach ($result[1] as $status) {
-			if ($status !== __('written')) {
+			if (!in_array($status, $handed_off, true)) {
 				return false;
 			}
 		}
@@ -4478,7 +4524,7 @@ class Installer implements JsonSerializable {
 
 		log_install_high('', "beginInstall(): '$backgroundTime' (time) != '$backgroundArg' (arg) && '-b' != '$backgroundArg' (arg)");
 
-		if ("$backgroundTime" != "$backgroundArg" && "$backgroundArg" != '-b') {
+		if ("$backgroundTime" != "$backgroundArg" && "$backgroundArg" !== '-b') {
 			$dateTime = Installer::dateFromMicrotime($backgroundTime);
 			$dateArg  = Installer::dateFromMicrotime($backgroundArg);
 
@@ -4555,15 +4601,13 @@ class Installer implements JsonSerializable {
 			$output_log = '--- NO LOG FOUND ---';
 		}
 
-		$output = Installer::sectionCode($output_log);
-
-		return $output;
+		return Installer::sectionCode($output_log);
 	}
 
 	public static function formatModuleStatus(array &$module, string $name, string $badColor = 'red') : string {
 		$pcntl_special = false;
 
-		if ($name == 'pcntl') {
+		if ($name === 'pcntl') {
 			if (!$module['web']) {
 				$pcntl_special = true;
 			}
@@ -4879,11 +4923,11 @@ class InstallerButton implements JsonSerializable {
 
 					break;
 				case 'Visible':
-					$this->Visible = intval($value) > 0 ? true : false;
+					$this->Visible = intval($value) > 0;
 
 					break;
 				case 'Enabled':
-					$this->Enabled = intval($value) > 0 ? true : false;
+					$this->Enabled = intval($value) > 0;
 
 					break;
 			}

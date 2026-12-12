@@ -48,9 +48,10 @@ on:
       - 'tests/integration/fixtures/htmx_fixture.php'
       - 'tests/e2e/tests/htmx-loader.spec.ts'
       - 'tests/e2e/tests/frontend-dependency-security.spec.ts'
-      - 'patches/pace-js+1.2.4.patch'
       - 'include/js/pace.js'
       - 'tests/e2e/tests/login-smoke.spec.ts'
+      - 'tests/e2e/tests/live-*.spec.ts'
+      - 'tests/e2e/tests/login-fixture-user.ts'
       - 'tests/e2e/Dockerfile'
       - 'tests/e2e/docker-compose.yml'
       - 'tests/e2e/entrypoint.sh'
@@ -59,6 +60,9 @@ on:
       - 'tests/e2e/package-lock.json'
       - '.github/workflows/htmx-filters.yml'
       - '.github/actions/setup-php-composer/**'
+      - '.github/actions/setup-ci-docker/**'
+      - 'composer.json'
+      - 'composer.lock'
   pull_request:
     branches: [develop]
     paths:
@@ -93,9 +97,10 @@ on:
       - 'tests/integration/fixtures/htmx_fixture.php'
       - 'tests/e2e/tests/htmx-loader.spec.ts'
       - 'tests/e2e/tests/frontend-dependency-security.spec.ts'
-      - 'patches/pace-js+1.2.4.patch'
       - 'include/js/pace.js'
       - 'tests/e2e/tests/login-smoke.spec.ts'
+      - 'tests/e2e/tests/live-*.spec.ts'
+      - 'tests/e2e/tests/login-fixture-user.ts'
       - 'tests/e2e/Dockerfile'
       - 'tests/e2e/docker-compose.yml'
       - 'tests/e2e/entrypoint.sh'
@@ -104,6 +109,9 @@ on:
       - 'tests/e2e/package-lock.json'
       - '.github/workflows/htmx-filters.yml'
       - '.github/actions/setup-php-composer/**'
+      - '.github/actions/setup-ci-docker/**'
+      - 'composer.json'
+      - 'composer.lock'
 
 permissions:
   contents: read
@@ -128,7 +136,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
           cache: npm
@@ -166,7 +174,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
           cache: npm
@@ -204,7 +212,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
           cache: npm
@@ -217,6 +225,9 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts
           npm run postinstall --ignore-scripts
+
+      - name: Set up Docker with the public registry cache
+        uses: ./.github/actions/setup-ci-docker
 
       - name: Build and start the Cacti stack
         working-directory: tests/e2e
@@ -246,13 +257,37 @@ jobs:
         working-directory: tests/e2e
         env:
           CACTI_BASE_URL: http://127.0.0.1:8080
-        run: npx --no-install playwright test tests/htmx-loader.spec.ts tests/login-smoke.spec.ts tests/frontend-dependency-security.spec.ts
+        run: npx --no-install playwright test tests/htmx-loader.spec.ts tests/login-smoke.spec.ts tests/frontend-dependency-security.spec.ts tests/live-*.spec.ts
 
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: playwright-report
+          path: tests/e2e/playwright-report/
+          retention-days: 7
+
+      - name: Prepare disposable native accessibility fixtures
+        working-directory: tests/e2e
+        run: |
+          set -euo pipefail
+          docker compose exec -T -e CACTI_E2E_DISPOSABLE=1 cacti php tests/fixtures/Ui/DevelopAccessibilitySetup.php
+          docker compose exec -T cacti chown -R www-data:www-data /etc/cacti/pki
+
+      - name: Copy disposable graph identities
+        run: docker compose -f tests/e2e/docker-compose.yml cp cacti:/tmp/cacti-accessibility-fixture.json "${{ runner.temp }}/cacti-accessibility-fixture.json"
+
+      - name: Verify native accessibility and separate confirmation renderers
+        working-directory: tests/e2e
+        env:
+          CACTI_BASE_URL: http://127.0.0.1:8080
+        run: CACTI_ACCESSIBILITY_FIXTURE="${{ runner.temp }}/cacti-accessibility-fixture.json" npx --no-install playwright test tests/develop-accessibility.spec.ts --project=chromium --workers=1
+
+      - name: Upload accessibility report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: playwright-accessibility-report
           path: tests/e2e/playwright-report
           retention-days: 7
 

@@ -9,6 +9,8 @@ on:
       - 'package_repos.php'
       - 'lib/functions.php'
       - 'lib/html.php'
+      - 'lib/html_reports.php'
+      - 'lib/reports.php'
       - 'include/layout.js'
       - 'include/css/graph_drilldown.css'
       - 'include/themes/**/main.css'
@@ -16,8 +18,18 @@ on:
       - 'tests/Helpers/SourceSlice.php'
       - 'tests/fixtures/Core/**'
       - 'tests/e2e/tests/**'
+      - 'tests/tools/check_changed_php_coverage.py'
+      - 'tests/tools/normalize_request_coverage.php'
       - 'tests/tools/report_changed_coverage.py'
       - 'tests/tools/run_pr_change_tests.sh'
+      - 'tests/tools/pr_change_tests.d/**'
+      - 'tests/tools/probe_groups.sh'
+      - 'tests/tools/run_request_coverage.sh'
+      - 'tests/tools/request_coverage.d/**'
+      - 'tests/tools/run_data_query_coverage.sh'
+      - 'tests/Helpers/DataQueryHarness.php'
+      - 'tests/integration/DataQueryReindexTest.php'
+      - 'tests/phpunit-data-query-integration.xml'
       - '.github/workflows/pr-changed-coverage.yml'
   workflow_dispatch:
     inputs:
@@ -30,22 +42,44 @@ permissions:
 
 jobs:
   changed-coverage:
-    if: github.event_name == 'workflow_dispatch' || contains(fromJSON('[8237,8238,8310,8312,8313,8314,8315,8316]'), github.event.pull_request.number)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    services:
+      mariadb:
+        # The data query coverage needs a disposable database; copied by ci-images.yml.
+        image: ghcr.io/cacti/ci-images/mariadb:11.4@sha256:611a2fcc5fa7c6ceb8644c6f74b25ede004ff6c3a6b38c8f8c23d3bbf6c26430
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: cacti_dq_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962
+      - name: Set up PHP and Cacti test dependencies
+        uses: ./.github/actions/setup-php-composer
         with:
           php-version: '8.3'
-          extensions: curl, dom
+          extensions: intl, mysql, gd, ldap, gmp, xml, curl, json, mbstring, dom
           coverage: xdebug
           ini-values: memory_limit=1G
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+          dependency-mode: locked-tests
+          install-args: --prefer-dist --no-progress --no-interaction
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '22'
       - name: Install browser test dependencies
@@ -59,6 +93,11 @@ jobs:
         env:
           BASE_COMMIT: ${{ github.event.pull_request.base.sha || inputs.base_commit }}
           CACTI_COVERAGE_DIR: ${{ runner.temp }}/cacti-changed-coverage
+          CACTI_DQ_DB_HOST: 127.0.0.1
+          CACTI_DQ_DB_PORT: '3306'
+          CACTI_DQ_DB_NAME: cacti_dq_test
+          CACTI_DQ_DB_USER: root
+          CACTI_DQ_DB_PASSWORD: root
         run: bash tests/tools/run_pr_change_tests.sh "$BASE_COMMIT"
       - name: Preserve coverage evidence
         if: always()

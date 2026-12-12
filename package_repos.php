@@ -98,55 +98,39 @@ function form_save() : void {
 					$file = $repoloc . '/' . $save['repo_branch'] . '/package.manifest';
 
 					if ($save['repo_api_key'] != '') {
-						$options = [
-							'https' => [
-								'method' => 'GET',
-								'header' => 'Authorization: Bearer ' . $save['repo_api_key']
-							]
-						];
-
-						$context  = stream_context_create($options);
+						$http_options = ['headers' => ['Authorization: Bearer ' . $save['repo_api_key']]];
 					} else {
-						$options = [
-							'https' => [
-								'method'  => 'GET',
-							]
-						];
-
-						$context  = stream_context_create($options);
+						$http_options = [];
 					}
 
-					$data = file_get_contents($file, false, $context);
+					$result = cacti_http('GET', $file, $http_options);
+
+					$data = ($result['success'] ? $result['body'] : '');
 
 					if ($data != '') {
-						raise_message('repo_exists', __esc('The Repo \'%s\' is Reachable on GitHub.', $save['name']), MESSAGE_LEVEL_INFO);
+						raise_message('repo_exists', __('The Repo \'%s\' is Reachable on GitHub.', $save['name']), MESSAGE_LEVEL_INFO);
 					} else {
-						raise_message('repo_missing', __esc('The Repo \'%s\' is NOT Reachable on GitHub or the package.manifest file is missing or it could be an invalid branch.  Valid Package Locations are normally: https://github.com/Author/RepoName/.', $save['name']), MESSAGE_LEVEL_WARN);
+						raise_message('repo_missing', __('The Repo \'%s\' is NOT Reachable on GitHub or the package.manifest file is missing or it could be an invalid branch.  Valid Package Locations are normally: https://github.com/Author/RepoName/.', $save['name']), MESSAGE_LEVEL_WARN);
 					}
 				} elseif ($save['repo_type'] == 2) {
 					$file = $save['repo_location'] . '/package.manifest';
 
-					$context = [
-						'ssl' => [
-							'verify_peer'      => false,
-							'verify_peer_name' => false,
-						],
-					];
+					$result = cacti_http('GET', $file);
 
-					$data = file_get_contents($file, false, stream_context_create($context));
+					$data = ($result['success'] ? $result['body'] : '');
 
 					if ($data != '') {
-						raise_message('repo_exists', __esc('The Repo \'%s\' is Reachable at the URL Location.', $save['name']), MESSAGE_LEVEL_INFO);
+						raise_message('repo_exists', __('The Repo \'%s\' is Reachable at the URL Location.', $save['name']), MESSAGE_LEVEL_INFO);
 					} else {
-						raise_message('repo_missing', __esc('The Repo \'%s\' is NOT Reachable at the URL Location or the package.manifest file is missing.', $save['name']), MESSAGE_LEVEL_WARN);
+						raise_message('repo_missing', __('The Repo \'%s\' is NOT Reachable at the URL Location or the package.manifest file is missing.', $save['name']), MESSAGE_LEVEL_WARN);
 					}
 				} else {
 					$file = $save['repo_location'] . '/package.manifest';
 
 					if (file_exists($file)) {
-						raise_message('repo_exists', __esc('The Repo \'%s\' is Reachable on the Local Cacti Server.', $save['name']), MESSAGE_LEVEL_INFO);
+						raise_message('repo_exists', __('The Repo \'%s\' is Reachable on the Local Cacti Server.', $save['name']), MESSAGE_LEVEL_INFO);
 					} else {
-						raise_message('repo_missing', __esc('The Repo \'%s\' is NOT Reachable on the Local Cacti Server or the package.manifest file is missing.', $save['name']), MESSAGE_LEVEL_WARN);
+						raise_message('repo_missing', __('The Repo \'%s\' is NOT Reachable on the Local Cacti Server or the package.manifest file is missing.', $save['name']), MESSAGE_LEVEL_WARN);
 					}
 				}
 
@@ -165,6 +149,8 @@ function form_actions() : void {
 
 	// if we are to save this form, instead of display it
 	if (isrv('selected_items')) {
+		csrf_require_post();
+
 		$selected_items = PackageListFilter::decodeSelectedIds(gnrv('selected_items'));
 
 		if ($selected_items != false) {
@@ -223,7 +209,7 @@ function form_actions() : void {
 			</tr>";
 
 			$save_html = "<button type='button' class='ui-button ui-corner-all ui-widget' onClick='cactiReturnTo()'>" . __esc('Cancel') . "</button>
-				<button type='submit' class='ui-button ui-corner-all ui-widget ui-state-active' title='" . __n('Delete Package Repository', 'Delete Package Repositories', cacti_sizeof($p_array)) . "'>" . __esc('Continue') . '</button>';
+				<button type='submit' class='ui-button ui-corner-all ui-widget ui-state-active' title='" . __esc_n('Delete Package Repository', 'Delete Package Repositories', cacti_sizeof($p_array)) . "'>" . __esc('Continue') . '</button>';
 		} elseif (gnrv('drp_action') == '2') { // disable
 			print "<tr>
 				<td class='textArea'>
@@ -233,7 +219,7 @@ function form_actions() : void {
 			</tr>";
 
 			$save_html = "<button type='button' class='ui-button ui-corner-all ui-widget' onClick='cactiReturnTo()'>" . __esc('Cancel') . "</button>
-				<button type='submit' class='ui-button ui-corner-all ui-widget ui-state-active' title='" . __n('Disable Package Repository', 'Disable Package Repositories', cacti_sizeof($p_array)) . "'>" . __esc('Continue') . '</button>';
+				<button type='submit' class='ui-button ui-corner-all ui-widget ui-state-active' title='" . __esc_n('Disable Package Repository', 'Disable Package Repositories', cacti_sizeof($p_array)) . "'>" . __esc('Continue') . '</button>';
 		} elseif (gnrv('drp_action') == '3') { // enable
 			print "<tr>
 				<td class='textArea'>
@@ -243,7 +229,7 @@ function form_actions() : void {
 			</tr>";
 
 			$save_html = "<button type='button' class='ui-button ui-corner-all ui-widget' onClick='cactiReturnTo()'>" . __esc('Cancel') . "</button>
-				<button type='submit' class='ui-button ui-corner-all ui-widget ui-state-active' title='" . __n('Enabled Package Repository', 'Enable Package Repositories', cacti_sizeof($p_array)) . "'>" . __esc('Continue') . '</button>';
+				<button type='submit' class='ui-button ui-corner-all ui-widget ui-state-active' title='" . __esc_n('Enabled Package Repository', 'Enable Package Repositories', cacti_sizeof($p_array)) . "'>" . __esc('Continue') . '</button>';
 		} elseif (gnrv('drp_action') == '4') { // default
 			print "<tr>
 				<td class='textArea'>
@@ -439,7 +425,7 @@ function repos() : void {
 
 	// form the 'where' clause for our main sql query
 	if ($filter->hasFilter()) {
-		$sql_where = ($sql_where != '' ? ' AND ' : 'WHERE ') .
+		$sql_where = 'WHERE ' .
 			'(name LIKE ? OR repo_branch LIKE ? OR repo_location LIKE ?)';
 
 		$sql_params[] = '%' . $filter->filter() . '%';

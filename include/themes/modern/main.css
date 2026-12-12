@@ -224,8 +224,14 @@ select {
 	font-size: 12px;
 }
 
-*:focus {
-	outline: none;
+:focus-visible {
+	outline: 2px solid #006400;
+	outline-offset: 2px;
+}
+
+/* The green outline is about 1.4:1 on the green titlebar gradient. */
+.cactiTableTitleRow :focus-visible {
+	outline-color: snow;
 }
 
 label {
@@ -421,6 +427,55 @@ label {
 .spikeKillMenuItem {
 	padding-left: 0.5em !important;
 	display: block;
+}
+
+/* Device status pills - rounded badges per state (get_colored_device_status).
+ * The backgrounds are opaque so the text keeps its contrast on the dark selected and hover rows. */
+.deviceStatus {
+	display: inline-block;
+	padding: 1px 9px;
+	border: 1px solid transparent;
+	border-radius: 10px;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 16px;
+	white-space: nowrap;
+}
+
+.deviceStatus.deviceUp {
+	background-color: #dff4df;
+	border-color: rgba(40, 180, 40, 0.55);
+	color: #1b5e20 !important;
+}
+
+.deviceStatus.deviceDown {
+	background-color: #f8e0e0;
+	border-color: rgba(211, 47, 47, 0.55);
+	color: #b71c1c !important;
+}
+
+.deviceStatus.deviceRecovering {
+	background-color: #ffeddb;
+	border-color: rgba(255, 143, 30, 0.55);
+	color: #a04000 !important;
+}
+
+.deviceStatus.deviceError {
+	background-color: #ecdded;
+	border-color: rgba(117, 15, 125, 0.5);
+	color: #6a1b9a !important;
+}
+
+.deviceStatus.deviceUnknown {
+	background-color: #dee9f6;
+	border-color: rgba(21, 101, 192, 0.5);
+	color: #0d47a1 !important;
+}
+
+.deviceStatus.deviceDisabled {
+	background-color: #e9e9e9;
+	border-color: rgba(97, 97, 97, 0.5);
+	color: #424242 !important;
 }
 
 .deviceUp {
@@ -1197,7 +1252,7 @@ legend {
 }
 
 .linkEditMain, .linkEditMain:visited, .linkEditMain:active {
-	color: rgba(44,130,29,1);
+	color: #006400;
 	text-decoration: none;
 	font-size: 12px;
 	font-weight: normal;
@@ -1362,48 +1417,51 @@ legend {
 .cactiTableTitleRow {
 	float: left;
 	text-align: left;
-	height: 25px;
+	min-height: 25px;
 	line-height: 25px;
-	display: block;
+	display: flex;
+	align-items: center;
 	width: 100%;
-	background: rgba(98,125,77,1);
-	background: -moz-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(98,125,77,1)), color-stop(100%, rgba(31,59,8,1)));
-	background: -webkit-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -o-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -ms-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
+	background: rgba(91,117,70,1);
+	background: -moz-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(91,117,70,1)), color-stop(100%, rgba(31,59,8,1)));
+	background: -webkit-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -o-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -ms-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
 	color: snow;
 }
 
 .cactiTableTitle {
-	float: left;
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
 	text-align: left;
 	padding-left: 5px;
-	height: 25px;
+	min-height: 25px;
 	line-height: 25px;
 	display: block;
-	background: rgba(98,125,77,1);
-	background: -moz-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(98,125,77,1)), color-stop(100%, rgba(31,59,8,1)));
-	background: -webkit-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -o-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -ms-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
+	background: rgba(91,117,70,1);
+	background: -moz-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(91,117,70,1)), color-stop(100%, rgba(31,59,8,1)));
+	background: -webkit-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -o-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -ms-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
 	color: snow;
 }
 
 .cactiTableButton {
-	float: right;
+	flex: 0 0 auto;
 	padding-left: 5px;
-	height: 25px;
+	min-height: 25px;
 	line-height: 25px;
 	display: block;
 	text-align: right;
-	background: rgba(98,125,77,1);
-	background: -moz-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(98,125,77,1)), color-stop(100%, rgba(31,59,8,1)));
-	background: -webkit-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -o-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -ms-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
+	background: rgba(91,117,70,1);
+	background: -moz-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(91,117,70,1)), color-stop(100%, rgba(31,59,8,1)));
+	background: -webkit-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -o-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -ms-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
 	color: snow;
 	white-space: nowrap;
 }
@@ -1419,6 +1477,10 @@ legend {
 	padding: 0px;
 	white-space: nowrap;
 	overflow: hidden;
+}
+
+.cactiTableTitle span {
+	white-space: normal;
 }
 
 .cactiTableButton i {
@@ -2423,13 +2485,17 @@ tr th:last-child .checkbox {
 
 #nav li a.active {
 	color: snow;
-	background: -moz-linear-gradient(top, rgba(138,179,105,1) 0%, rgba(63,117,15,1) 100%);
-	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(138,179,105,1)), color-stop(100%, rgba(63,117,15,1)));
-	background: -webkit-linear-gradient(top, rgba(138,179,105,1) 0%, rgba(63,117,15,1) 100%);
-	background: -o-linear-gradient(top, rgba(138,179,105,1) 0%, rgba(63,117,15,1) 100%);
-	background: -ms-linear-gradient(top, rgba(138,179,105,1) 0%, rgba(63,117,15,1) 100%);
-	background: linear-gradient(to bottom, rgba(138,179,105,1) 0%, rgba(63,117,15,1) 100%);
-	filter: progid:DXImageTransform.Microsoft.gradient( startColorstr='#8ab369', endColorstr='#3f750f', GradientType=0 );
+	background: -moz-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(63,117,15,1) 100%);
+	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(91,117,70,1)), color-stop(100%, rgba(63,117,15,1)));
+	background: -webkit-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(63,117,15,1) 100%);
+	background: -o-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(63,117,15,1) 100%);
+	background: -ms-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(63,117,15,1) 100%);
+	background: linear-gradient(to bottom, rgba(91,117,70,1) 0%, rgba(63,117,15,1) 100%);
+	filter: progid:DXImageTransform.Microsoft.gradient( startColorstr='#5b7546', endColorstr='#3f750f', GradientType=0 );
+}
+
+#nav li a.active.pic:hover {
+	color: #000000;
 }
 
 th {
@@ -2545,6 +2611,59 @@ ul#nav {
 	line-height: initial;
 }
 
+/* jQuery UI selectmenu (e.g. the User Language 'languageselect' control) - match
+   this theme's select2 single-selection styling so the closed control is
+   consistent with the other dropdowns (Theme, View Mode, TimeZone) instead of
+   the jquery-ui.css themeroller look. The open menu keeps its own list styling. */
+.ui-selectmenu-button.ui-button,
+.ui-selectmenu-button.ui-button:hover {
+	background: #e6e6e6 url("images/ui-bg_glass_75_e6e6e6_1x400.png") 50% 50% repeat-x;
+	border: 1px solid #aaaaaa;
+	border-radius: 6px;
+	color: #222222;
+}
+
+/* This theme disables the global focus outline (*:focus { outline: none; }) and
+   the rule above overrides .ui-button:focus, so restore a distinct keyboard-focus
+   indicator for the closed control using this theme's focus-visible ring. */
+.ui-selectmenu-button.ui-button:focus-visible {
+	outline: 2px solid rgba(167, 217, 134, 1);
+	outline-offset: 1px;
+}
+
+/* Include .ui-button so this open-state rule keeps the same specificity as the
+   :hover rule above and still wins while the button is hovered (menu opened by
+   mouse), giving the intended #dadada/#999999 open appearance. */
+.ui-selectmenu-button.ui-button.ui-selectmenu-button-open {
+	background: #dadada;
+	border-color: #999999;
+	color: #212121;
+}
+
+/* Replace the themeroller sprite caret with the same CSS triangle select2 uses
+   so the closed control's arrow matches the other (select2) dropdowns. */
+.ui-selectmenu-button.ui-button .ui-selectmenu-icon.ui-icon {
+	background-image: none;
+	position: relative;
+}
+
+.ui-selectmenu-button.ui-button .ui-selectmenu-icon.ui-icon::after {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	margin-top: -2px;
+	margin-left: -4px;
+	border-style: solid;
+	border-width: 5px 4px 0 4px;
+	border-color: #222222 transparent transparent transparent;
+}
+
+.ui-selectmenu-button.ui-selectmenu-button-open .ui-selectmenu-icon.ui-icon::after {
+	border-width: 0 4px 5px 4px;
+	border-color: transparent transparent #222222 transparent;
+}
+
 .ui-multiselect-filter, .ui-widget-header {
 	font-weight: normal !important;
 }
@@ -2618,7 +2737,6 @@ ul.pagination li a {
 }
 
 ul.pagination li span {
-	color: show;
 	float: left;
 	padding: 0px 0px;
 	text-decoration: none;
@@ -2797,12 +2915,12 @@ tr#realtime td:first-child {
 }
 
 .ui-state-active, .ui-widget-content .ui-state-active, .ui-widget-header .ui-state-active, a.ui-button:active, .ui-button:active, .ui-button.ui-state-active:hover {
-	background: rgba(98,125,77,1);
-	background: -moz-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(98,125,77,1)), color-stop(100%, rgba(31,59,8,1)));
-	background: -webkit-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -o-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
-	background: -ms-linear-gradient(top, rgba(98,125,77,1) 0%, rgba(31,59,8,1) 100%);
+	background: rgba(91,117,70,1);
+	background: -moz-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -webkit-gradient(left top, left bottom, color-stop(0%, rgba(91,117,70,1)), color-stop(100%, rgba(31,59,8,1)));
+	background: -webkit-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -o-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
+	background: -ms-linear-gradient(top, rgba(91,117,70,1) 0%, rgba(31,59,8,1) 100%);
 	color: snow;
 }
 

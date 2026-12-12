@@ -24,9 +24,8 @@
 
 function do_hook(string $name) : array {
 	$data = func_get_args();
-	$data = api_plugin_hook($name, $data);
 
-	return $data;
+	return api_plugin_hook($name, $data);
 }
 
 function do_hook_function(string $name, mixed $parm = null) : mixed {
@@ -45,7 +44,7 @@ function api_user_realm_auth(string $filename = '') : bool {
  * @return array The function args to be passed to the next plugin
  */
 function api_plugin_hook(string $name) : array {
-	global $plugin_hooks, $plugins_integrated;
+	global $config, $plugin_hooks, $plugins_integrated;
 
 	static $hook_cache = [];
 
@@ -111,7 +110,7 @@ function api_plugin_hook(string $name) : array {
 }
 
 function api_plugin_hook_function(string $name, mixed $parm = null) : mixed {
-	global $plugin_hooks, $plugins_integrated;
+	global $config, $plugin_hooks, $plugins_integrated;
 
 	static $hook_cache = [];
 
@@ -318,7 +317,7 @@ function api_plugin_get_dependencies(string $plugin) : mixed {
 		$info = parse_ini_file($file, true);
 
 		if (isset($info['info']['requires']) && trim($info['info']['requires']) != '') {
-			$parts = array_map('trim', explode(' ', $info['info']['requires']));
+			$parts = array_map(trim(...), explode(' ', $info['info']['requires']));
 
 			foreach ($parts as $p) {
 				$vparts = explode(':', $p);
@@ -371,7 +370,7 @@ function api_plugin_installed(string $plugin) : bool {
 function api_plugin_remote_capabilities(string $plugin) : mixed {
 	global $info_data;
 
-	if ($plugin == 'internal') {
+	if ($plugin === 'internal') {
 		return 'online_view:1 online_mgmt:1 offline_view:1 offline_mgmt:1 remote_collect:1';
 	}
 
@@ -717,6 +716,10 @@ function api_plugin_can_install(string $plugin, string &$message) : bool {
 }
 
 function api_plugin_install(string $plugin) : bool {
+	// Plugin files run in the including function's scope, and legacy
+	// setup.php files reference $config at file level.
+	global $config;
+
 	if (!defined('IN_CACTI_INSTALL')) {
 		define('IN_CACTI_INSTALL', 1);
 		define('IN_PLUGIN_INSTALL', 1);
@@ -729,9 +732,9 @@ function api_plugin_install(string $plugin) : bool {
 	$proceed = api_plugin_can_install($plugin, $message);
 
 	if (!$proceed) {
-		$message .= '<br><br>' . __('Plugin cannot be installed.');
+		$message = html_escape($message) . '<br><br>' . __esc('Plugin cannot be installed.');
 
-		raise_message('dependency_check', $message, MESSAGE_LEVEL_ERROR);
+		raise_message_html('dependency_check', $message, MESSAGE_LEVEL_ERROR);
 
 		header('Location: plugins.php');
 
@@ -776,11 +779,11 @@ function api_plugin_install(string $plugin) : bool {
 		$author  = $info['author'];
 		$version = $info['version'];
 	} elseif (str_contains($plugin, 'plugin_')) {
-		raise_message('directory_error', __esc('The Plugin directory \'%s\' needs to be renamed to remove \'plugin_\' from the name before it can be installed.', $plugin), MESSAGE_LEVEL_ERROR);
+		raise_message('directory_error', __('The Plugin directory \'%s\' needs to be renamed to remove \'plugin_\' from the name before it can be installed.', $plugin), MESSAGE_LEVEL_ERROR);
 
 		return false;
 	} else {
-		raise_message('version_error', __esc('The Plugin in the directory \'%s\' does not include an version function \'%s()\'.  This function must exist for the plugin to be installed.', $plugin, $function), MESSAGE_LEVEL_ERROR);
+		raise_message('version_error', __('The Plugin in the directory \'%s\' does not include an version function \'%s()\'.  This function must exist for the plugin to be installed.', $plugin, $function), MESSAGE_LEVEL_ERROR);
 
 		return false;
 	}
@@ -796,7 +799,7 @@ function api_plugin_install(string $plugin) : bool {
 		try {
 			$installed = $function();
 		} catch (Throwable $e) {
-			cacti_log(sprintf("ERROR: Plugin '%s' install hook threw %s.", $plugin, get_class($e)), false, 'PLUGIN');
+			cacti_log(sprintf("ERROR: Plugin '%s' install hook threw %s: %s in %s on line %d.", $plugin, get_class($e), $e->getMessage(), str_replace(CACTI_PATH_BASE, '', $e->getFile()), $e->getLine()), false, 'PLUGIN');
 			$installed = false;
 		}
 
@@ -810,7 +813,7 @@ function api_plugin_install(string $plugin) : bool {
 
 			api_plugin_disable_hooks_all($plugin);
 			cacti_log(sprintf("ERROR: Plugin '%s' installation failed. Its hooks are disabled and it needs configuration.", $plugin), false, 'PLUGIN');
-			raise_message('install_error', __esc('Plugin %s installation failed. Its hooks are disabled. Review the plugin setup and Cacti log before enabling it.', $plugin), MESSAGE_LEVEL_ERROR);
+			raise_message('install_error', __('Plugin %s installation failed. Its hooks are disabled. Review the plugin setup and Cacti log before enabling it.', $plugin), MESSAGE_LEVEL_ERROR);
 
 			return false;
 		}
@@ -835,7 +838,7 @@ function api_plugin_install(string $plugin) : bool {
 			cacti_log(sprintf('WARNING: Cacti Plugin %s was not installed by %s due to Configuration Issues', $plugin, get_username()), false, 'PLUGIN');
 		}
 	} else {
-		raise_message('install_error', __esc('The Plugin in the directory \'%s\' does not include an install function \'%s()\'.  This function must exist for the plugin to be installed.', $plugin, $function), MESSAGE_LEVEL_ERROR);
+		raise_message('install_error', __('The Plugin in the directory \'%s\' does not include an install function \'%s()\'.  This function must exist for the plugin to be installed.', $plugin, $function), MESSAGE_LEVEL_ERROR);
 
 		return false;
 	}
@@ -909,6 +912,8 @@ function api_plugin_realms_found(string $plugin) : mixed {
 }
 
 function api_plugin_uninstall(string $plugin, bool $tables = true) : void {
+	global $config;
+
 	$plugin_found = false;
 
 	if (file_exists(CACTI_PATH_PLUGINS . "/$plugin/setup.php")) {
@@ -954,6 +959,8 @@ function api_plugin_uninstall(string $plugin, bool $tables = true) : void {
 
 // Null is an invalid legacy hook response diagnosed by the plugin UI.
 function api_plugin_check_config(string $plugin) : ?bool {
+	global $config;
+
 	clearstatcache();
 
 	if (file_exists(CACTI_PATH_PLUGINS . "/$plugin/setup.php")) {
@@ -966,10 +973,10 @@ function api_plugin_check_config(string $plugin) : ?bool {
 			$result = $function();
 
 			if ($result === null) {
-				raise_message('plugin_config', __esc('Plugin \'%s\' Check Configuration function returned a null response which is invalid.  Please check with Plugin Developer for an update.', $plugin), MESSAGE_LEVEL_WARN);
+				raise_message('plugin_config', __('Plugin \'%s\' Check Configuration function returned a null response which is invalid.  Please check with Plugin Developer for an update.', $plugin), MESSAGE_LEVEL_WARN);
 				cacti_log(sprintf('WARNING: Cacti Plugin %s configuration check returned null', $plugin), false, 'PLUGIN');
 			} elseif (!$result) {
-				raise_message('plugin_config', __esc('Plugin \'%s\' failed its configuration check. Review the plugin settings before enabling it.', $plugin), MESSAGE_LEVEL_ERROR);
+				raise_message('plugin_config', __('Plugin \'%s\' failed its configuration check. Review the plugin settings before enabling it.', $plugin), MESSAGE_LEVEL_ERROR);
 				cacti_log(sprintf('WARNING: Cacti Plugin %s configuration check failed', $plugin), false, 'PLUGIN');
 			}
 
@@ -993,16 +1000,18 @@ function api_plugin_enable(string $plugin) : void {
 			WHERE directory = ?',
 			[$plugin]);
 
+		api_plugin_is_enabled($plugin, true);
+
 		$username = get_username();
 
 		cacti_log(sprintf('NOTE: Cacti Plugin %s has been enabled by %s', $plugin, $username != '' ? $username : 'cli user'), false, 'PLUGIN');
 	}
 }
 
-function api_plugin_is_enabled(string $plugin) : bool {
+function api_plugin_is_enabled(string $plugin, bool $force = false) : bool {
 	static $pstatus = [];
 
-	if (isset($pstatus[$plugin])) {
+	if (!$force && isset($pstatus[$plugin])) {
 		return $pstatus[$plugin];
 	}
 
@@ -1022,6 +1031,119 @@ function api_plugin_is_enabled(string $plugin) : bool {
 	return false;
 }
 
+/**
+ * Extracts the plugin directory name when the current request executes a script
+ * inside the plugins directory.
+ *
+ * @param ?string $script_filename Optional override for $_SERVER['SCRIPT_FILENAME'].
+ * @param ?string $script_name     Optional override for $_SERVER['SCRIPT_NAME'].
+ * @param ?string $plugins_path    Optional override for CACTI_PATH_PLUGINS.
+ * @param ?string $url_path        Optional override for CACTI_PATH_URL.
+ *
+ * @return string The plugin directory name, or an empty string for non-plugin scripts.
+ */
+function api_plugin_get_script_plugin(?string $script_filename = null, ?string $script_name = null, ?string $plugins_path = null, ?string $url_path = null) : string {
+	$filename = $script_filename ?? (is_string($_SERVER['SCRIPT_FILENAME'] ?? null) ? $_SERVER['SCRIPT_FILENAME'] : '');
+	$base     = $plugins_path ?? (defined('CACTI_PATH_PLUGINS') ? (string) CACTI_PATH_PLUGINS : '');
+
+	if ($filename !== '' && $base !== '') {
+		$candidates = [
+			[str_replace('\\', '/', $filename), str_replace('\\', '/', $base)],
+		];
+
+		$real_script = realpath($filename);
+		$real_base   = realpath($base);
+
+		if ($real_script !== false && $real_base !== false) {
+			$candidates[] = [str_replace('\\', '/', $real_script), str_replace('\\', '/', $real_base)];
+		}
+
+		foreach ($candidates as [$candidate_script, $candidate_base]) {
+			$prefix = rtrim($candidate_base, '/') . '/';
+
+			if (str_starts_with($candidate_script, $prefix)) {
+				$relative = substr($candidate_script, strlen($prefix));
+				$parts    = explode('/', ltrim($relative, '/'));
+
+				if (isset($parts[1]) && $parts[0] !== '' && $parts[0] !== '.' && $parts[0] !== '..') {
+					return $parts[0];
+				}
+			}
+		}
+	}
+
+	$name = $script_name ?? (is_string($_SERVER['SCRIPT_NAME'] ?? null) ? $_SERVER['SCRIPT_NAME'] : '');
+
+	if ($name !== '') {
+		$url_prefix = rtrim(str_replace('\\', '/', $url_path ?? (defined('CACTI_PATH_URL') ? (string) CACTI_PATH_URL : '/')), '/') . '/plugins/';
+		$norm_name  = preg_replace('#/+#', '/', str_replace('\\', '/', $name));
+
+		if (is_string($norm_name) && str_starts_with($norm_name, $url_prefix)) {
+			$relative = substr($norm_name, strlen($url_prefix));
+			$parts    = explode('/', ltrim($relative, '/'));
+
+			if (isset($parts[1]) && $parts[0] !== '' && $parts[0] !== '.' && $parts[0] !== '..') {
+				return $parts[0];
+			}
+		}
+	}
+
+	return '';
+}
+
+/**
+ * Returns true when the given realm ID belongs to a non-internal,
+ * non-integrated plugin that is currently disabled.
+ *
+ * @param int  $realm_id The Cacti realm ID being authorized.
+ * @param bool $force    Bypass the per-request plugin status cache when true.
+ */
+function api_plugin_realm_is_disabled(int $realm_id, bool $force = false) : bool {
+	global $plugins_integrated;
+
+	if ($realm_id <= 100 || $realm_id >= 10000) {
+		return false;
+	}
+
+	$plugin = db_fetch_cell_prepared('SELECT plugin
+		FROM plugin_realms
+		WHERE id = ?',
+		[$realm_id - 100], '', false);
+
+	if (!is_string($plugin) || $plugin === '' || $plugin === 'internal') {
+		return false;
+	}
+
+	if (is_array($plugins_integrated) && in_array($plugin, $plugins_integrated, true)) {
+		return false;
+	}
+
+	return !api_plugin_is_enabled($plugin, $force);
+}
+
+/**
+ * Returns true when the current web request targets a disabled (or uninstalled)
+ * plugin, either by script path inside CACTI_PATH_PLUGINS or by plugin realm ID.
+ *
+ * @param int     $realm_id        The resolved realm ID for the current page.
+ * @param ?string $script_filename Optional override for $_SERVER['SCRIPT_FILENAME'].
+ * @param ?string $script_name     Optional override for $_SERVER['SCRIPT_NAME'].
+ * @param bool    $force           Bypass the per-request plugin status cache when true.
+ */
+function api_plugin_request_is_disabled(int $realm_id = 0, ?string $script_filename = null, ?string $script_name = null, bool $force = false) : bool {
+	global $plugins_integrated;
+
+	$plugin = api_plugin_get_script_plugin($script_filename, $script_name);
+
+	if ($plugin !== '' && $plugin !== 'internal' && (!is_array($plugins_integrated) || !in_array($plugin, $plugins_integrated, true))) {
+		if (!api_plugin_is_enabled($plugin, $force)) {
+			return true;
+		}
+	}
+
+	return api_plugin_realm_is_disabled($realm_id, $force);
+}
+
 function api_plugin_disable(string $plugin) : void {
 	api_plugin_disable_hooks($plugin);
 
@@ -1030,12 +1152,16 @@ function api_plugin_disable(string $plugin) : void {
 		WHERE directory = ?',
 		[$plugin]);
 
+	api_plugin_is_enabled($plugin, true);
+
 	api_plugin_replicate_config();
 
 	cacti_log(sprintf('WARNING: Cacti Plugin %s has been disabled by %s', $plugin, get_username()), false, 'PLUGIN');
 }
 
 function api_plugin_remove_data(string $plugin) : void {
+	global $config;
+
 	$setup_file = CACTI_PATH_BASE . "/plugins/$plugin/setup.php";
 
 	if (file_exists($setup_file)) {
@@ -1046,9 +1172,9 @@ function api_plugin_remove_data(string $plugin) : void {
 		if (function_exists($rmdata_function)) {
 			$rmdata_function();
 
-			raise_message('rmdata_complete', __esc('Data for Plugin %s including Tables and Settings has been removed.', $plugin), MESSAGE_LEVEL_INFO);
+			raise_message('rmdata_complete', __('Data for Plugin %s including Tables and Settings has been removed.', $plugin), MESSAGE_LEVEL_INFO);
 		} else {
-			raise_message('rmdata_not_complete', __esc('Data for Plugin %s including Tables and Settings has not been removed due to missing removal function.', $plugin), MESSAGE_LEVEL_ERROR);
+			raise_message('rmdata_not_complete', __('Data for Plugin %s including Tables and Settings has not been removed due to missing removal function.', $plugin), MESSAGE_LEVEL_ERROR);
 		}
 	}
 }
@@ -1194,7 +1320,7 @@ function api_plugin_register_hook(string $plugin, string $hook, string $function
 			VALUES (?, ?, ?, ?, ?)',
 			[$plugin, $hook, $function, $file, $status]);
 	} else {
-		if ($enable == true) {
+		if ($enable === true) {
 			$status = 1;
 		}
 
@@ -1288,7 +1414,7 @@ function api_plugin_register_realm(string $plugin, string $file, string $display
 	$sql_where = '(';
 
 	foreach ($files as $tfile) {
-		$sql_where .= ($sql_where != '(' ? ' OR ' : '') .
+		$sql_where .= ($sql_where !== '(' ? ' OR ' : '') .
 			' (file = ? OR file LIKE ? ESCAPE \'!\' OR file LIKE ? ESCAPE \'!\' OR file LIKE ? ESCAPE \'!\')';
 		$literal = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $tfile);
 		array_push($params, $tfile, $literal . ',%', '%,' . $literal . ',%', '%,' . $literal);
@@ -1314,6 +1440,10 @@ function api_plugin_register_realm(string $plugin, string $file, string $display
 				FROM plugin_realms
 				WHERE id = ?',
 				[$id['id']]);
+
+			if (!is_array($realm_info)) {
+				continue;
+			}
 
 			if ($file == $realm_info['file']) {
 				db_execute_prepared('UPDATE IGNORE user_auth_realm
@@ -1438,8 +1568,14 @@ function api_plugin_user_realm_auth(string $filename = '') : bool {
 	global $user_auth_realm_filenames;
 	// list all realms that this user has access to
 
-	if ($filename != '' && isset($user_auth_realm_filenames[basename($filename)])) {
-		if (is_realm_allowed($user_auth_realm_filenames[basename($filename)])) {
+	if ($filename !== '' && isset($user_auth_realm_filenames[basename($filename)])) {
+		$realm_id = (int) $user_auth_realm_filenames[basename($filename)];
+
+		if (api_plugin_realm_is_disabled($realm_id)) {
+			return false;
+		}
+
+		if (is_realm_allowed($realm_id)) {
 			return true;
 		}
 	}
@@ -1514,6 +1650,10 @@ function api_plugin_get_available_file_contents(string $plugin, string $tag, str
 
 			$Parsedown = new Parsedown();
 
+			// The text comes from a repository the administrator configured, not
+			// from Cacti, so drop raw HTML and unsafe link schemes from it.
+			$Parsedown->setSafeMode(true);
+
 			print $Parsedown->text($contents);
 
 			return true;
@@ -1530,11 +1670,11 @@ function api_plugin_archive_remove(string $plugin, string $id) : void {
 		WHERE plugin = ? AND id = ?',
 		[$plugin, $id]);
 
-	raise_message('plugin_archive_removed', __esc('The Archive for Plugin \'%s\' has been removed.', $plugin), MESSAGE_LEVEL_INFO);
+	raise_message('plugin_archive_removed', __('The Archive for Plugin \'%s\' has been removed.', $plugin), MESSAGE_LEVEL_INFO);
 }
 
 function api_plugin_archive_restore(string $plugin, string $id, string $type = 'archive') : bool {
-	if ($type == 'archive') {
+	if ($type === 'archive') {
 		$archive = db_fetch_cell_prepared('SELECT archive
 			FROM plugin_archive
 			WHERE plugin = ?
@@ -1561,8 +1701,7 @@ function api_plugin_archive_restore(string $plugin, string $id, string $type = '
 	}
 
 	if ($archive != '') {
-		$tmpfile  = sys_get_temp_dir() . '/' . $plugin . '_' . random_int(0, mt_getrandmax()) . '.tar.gz';
-		$pharfile = "phar://{$tmpfile}";
+		$tmpfile = sys_get_temp_dir() . '/' . $plugin . '_' . random_int(0, mt_getrandmax()) . '.tar.gz';
 
 		$file_data = base64_decode($archive, true);
 
@@ -1574,15 +1713,16 @@ function api_plugin_archive_restore(string $plugin, string $id, string $type = '
 			file_put_contents($tmpfile, $file_data);
 
 			// open the archive
-			$archive = new PharData($tmpfile);
+			$archive  = new PharData($tmpfile);
+			$pharfile = 'phar://' . $archive->getPath();
 
 			// create directory if required
 			if (!is_dir($restore_path)) {
 				if (!mkdir($restore_path, 0755, true)) {
-					if ($type == 'archive') {
-						raise_message('restore_failed', __esc('Restore failed!  The Plugin \'%s\' archive Restore failed.  Unable to create directory \'%s\'.', $plugin, $restore_path), MESSAGE_LEVEL_ERROR);
+					if ($type === 'archive') {
+						raise_message('restore_failed', __('Restore failed!  The Plugin \'%s\' archive Restore failed.  Unable to create directory \'%s\'.', $plugin, $restore_path), MESSAGE_LEVEL_ERROR);
 					} else {
-						raise_message('restore_failed', __esc('Restore failed!  The available Plugin \'%s\' Load failed.  Unable to create directory \'%s\'.', $plugin, $restore_path), MESSAGE_LEVEL_ERROR);
+						raise_message('restore_failed', __('Restore failed!  The available Plugin \'%s\' Load failed.  Unable to create directory \'%s\'.', $plugin, $restore_path), MESSAGE_LEVEL_ERROR);
 					}
 
 					$archive->__destruct();
@@ -1603,7 +1743,7 @@ function api_plugin_archive_restore(string $plugin, string $id, string $type = '
 				 * an example from the resulting array:
 				 * [CHANGELOG.md] => /Cacti-plugin_cycle-e941f17/CHANGELOG.md
 				 */
-				if ($type != 'archive') {
+				if ($type !== 'archive') {
 					$pfile    = str_replace($pharfile, '', $file->getPathname());
 					$tfile    = ltrim($pfile, '/');
 					$paths    = explode('/', $tfile);
@@ -1617,7 +1757,7 @@ function api_plugin_archive_restore(string $plugin, string $id, string $type = '
 
 					$archive_files[$tfile] = $pfile;
 				} else {
-					$tfile = str_replace("phar://{$tmpfile}", '', $file->getPathname());
+					$tfile = str_replace($pharfile, '', $file->getPathname());
 
 					$archive_files[$tfile] = $tfile;
 				}
@@ -1664,9 +1804,6 @@ function api_plugin_archive_restore(string $plugin, string $id, string $type = '
 				}
 			}
 
-			// load the archive into memory
-			Phar::loadPhar($tmpfile, 'my.tgz');
-
 			/**
 			 * put yourself into the base directory in order to
 			 * be able to use basenames to create things like
@@ -1675,7 +1812,8 @@ function api_plugin_archive_restore(string $plugin, string $id, string $type = '
 			chdir($restore_path);
 
 			foreach ($archive_files as $basefile => $pharpath) {
-				$output = file_get_contents("phar://my.tgz{$pharpath}");
+				// read through this archive's own path; a fixed alias stays bound to the first archive loaded
+				$output = file_get_contents("{$pharfile}{$pharpath}");
 
 				if (strlen((string) $output)) {
 					$rfile = ltrim($basefile, '/');
@@ -1693,10 +1831,10 @@ function api_plugin_archive_restore(string $plugin, string $id, string $type = '
 
 					if (basename($rfile) != $rfile) {
 						if (!is_dir(dirname($rfile)) && !mkdir(dirname($rfile), 0755, true)) {
-							if ($type == 'archive') {
-								raise_message('restore_failed', __esc('Restore failed!  The archived Plugin \'%s\' Restore failed. Unable to create directory %s', $plugin, dirname($basefile)), MESSAGE_LEVEL_INFO);
+							if ($type === 'archive') {
+								raise_message('restore_failed', __('Restore failed!  The archived Plugin \'%s\' Restore failed. Unable to create directory %s', $plugin, dirname($basefile)), MESSAGE_LEVEL_INFO);
 							} else {
-								raise_message('restore_failed', __esc('Load failed!  The available Plugin \'%s\' Load failed. Unable to create directory %s', $plugin, dirname($basefile)), MESSAGE_LEVEL_INFO);
+								raise_message('restore_failed', __('Load failed!  The available Plugin \'%s\' Load failed. Unable to create directory %s', $plugin, dirname($basefile)), MESSAGE_LEVEL_INFO);
 							}
 
 							$archive->__destruct();
@@ -1715,17 +1853,17 @@ function api_plugin_archive_restore(string $plugin, string $id, string $type = '
 			// remove the archive file
 			unlink($tmpfile);
 
-			if ($type == 'archive') {
-				raise_message('archive_restored', __esc('Restore succeeded!  The archived Plugin \'%s\' Restore succeeded.', $plugin), MESSAGE_LEVEL_INFO);
+			if ($type === 'archive') {
+				raise_message('archive_restored', __('Restore succeeded!  The archived Plugin \'%s\' Restore succeeded.', $plugin), MESSAGE_LEVEL_INFO);
 
 				db_execute_prepared('UPDATE plugin_config
 					SET last_updated = ?
 					WHERE directory = ?',
 					[$new_updated, $plugin]);
 			} else {
-				raise_message('archive_restored', __esc('Load succeeded!  The available Plugin \'%s\' Load succeeded.', $plugin), MESSAGE_LEVEL_INFO);
+				raise_message('archive_restored', __('Load succeeded!  The available Plugin \'%s\' Load succeeded.', $plugin), MESSAGE_LEVEL_INFO);
 
-				if ($id == 'develop') {
+				if ($id === 'develop') {
 					db_execute_prepared('UPDATE plugin_config
 						SET last_updated = NOW()
 						WHERE directory = ?',
@@ -1740,19 +1878,19 @@ function api_plugin_archive_restore(string $plugin, string $id, string $type = '
 
 			return true;
 		} else {
-			if ($type == 'archive') {
-				raise_message('archive_failed', __esc('Restore failed!  The archived Plugin \'%s\' Restore failed.  Check the cacti.log for warnings.', $plugin), MESSAGE_LEVEL_ERROR);
+			if ($type === 'archive') {
+				raise_message('archive_failed', __('Restore failed!  The archived Plugin \'%s\' Restore failed.  Check the cacti.log for warnings.', $plugin), MESSAGE_LEVEL_ERROR);
 			} else {
-				raise_message('archive_failed', __esc('Load failed!  The available Plugin \'%s\' Load failed.  Check the cacti.log for warnings.', $plugin), MESSAGE_LEVEL_ERROR);
+				raise_message('archive_failed', __('Load failed!  The available Plugin \'%s\' Load failed.  Check the cacti.log for warnings.', $plugin), MESSAGE_LEVEL_ERROR);
 			}
 
 			return false;
 		}
 	} else {
-		if ($type == 'archive') {
-			raise_message('plugin_archive_not_found', __esc('Restore failed!  Unable to locate the archive record for Plugin \'%s\' in the database.', $plugin), MESSAGE_LEVEL_ERROR);
+		if ($type === 'archive') {
+			raise_message('plugin_archive_not_found', __('Restore failed!  Unable to locate the archive record for Plugin \'%s\' in the database.', $plugin), MESSAGE_LEVEL_ERROR);
 		} else {
-			raise_message('plugin_archive_not_found', __esc('Load failed!  Unable to locate the available record for Plugin \'%s\' in the database.', $plugin), MESSAGE_LEVEL_ERROR);
+			raise_message('plugin_archive_not_found', __('Load failed!  Unable to locate the available record for Plugin \'%s\' in the database.', $plugin), MESSAGE_LEVEL_ERROR);
 		}
 
 		return false;
@@ -1821,12 +1959,12 @@ function api_plugin_archive(string $plugin, string $note = '') : void {
 
 			unlink($tmpafile);
 
-			raise_message('plugin_archived', __esc('The Plugin \'%s\' has been archived successfully.', $plugin), MESSAGE_LEVEL_INFO);
+			raise_message('plugin_archived', __('The Plugin \'%s\' has been archived successfully.', $plugin), MESSAGE_LEVEL_INFO);
 		} else {
-			raise_message('plugin_archive_failed', __esc('The Plugin \'%s\' archiving process has failed.  Check the Cacti log for errors.', $plugin), MESSAGE_LEVEL_ERROR);
+			raise_message('plugin_archive_failed', __('The Plugin \'%s\' archiving process has failed.  Check the Cacti log for errors.', $plugin), MESSAGE_LEVEL_ERROR);
 		}
 	} else {
-		raise_message('plugin_archive_failed', __esc('The Plugin \'%s\' archiving process has failed due to the plugin directory being missing.', $plugin), MESSAGE_LEVEL_ERROR);
+		raise_message('plugin_archive_failed', __('The Plugin \'%s\' archiving process has failed due to the plugin directory being missing.', $plugin), MESSAGE_LEVEL_ERROR);
 	}
 }
 
@@ -1891,12 +2029,12 @@ function plugin_valid_version_range(string $range_string, string $compare_versio
 }
 
 function plugin_valid_dependencies(string $required) : bool {
-	if ($required == '') {
+	if ($required === '') {
 		return true;
 	}
 
 	if (str_contains($required, ' ')) {
-		$requires = array_map('trim', explode(' ', $required));
+		$requires = array_map(trim(...), explode(' ', $required));
 	} else {
 		$requires[] = $required;
 	}
@@ -1926,7 +2064,7 @@ function plugin_valid_dependencies(string $required) : bool {
 function plugin_load_info_defaults(string $file, mixed $info, array $defaults = []) : mixed {
 	$result = $info;
 
-	if ($file != '') {
+	if ($file !== '') {
 		$dir = basename(dirname($file));
 	} else {
 		$dir = 'unknown';
@@ -1977,8 +2115,6 @@ function plugin_load_info_defaults(string $file, mixed $info, array $defaults = 
  * rows keyed on that directory then outlive it. The realm rows matter most:
  * they carry user and group grants, and a later plugin taking the same realm id
  * would inherit them.
- *
- * @return void
  */
 function plugin_clean_old_plugin_info() : void {
 	db_execute_prepared('DELETE ph
@@ -2104,7 +2240,7 @@ function plugin_fetch_latest_plugins() : mixed {
 
 			if ($details === false) {
 				if (CACTI_WEB) {
-					raise_message('releases_warning', __esc('The Cacti plugin %s has no releases.', $plugin_name), MESSAGE_LEVEL_WARN);
+					raise_message('releases_warning', __('The Cacti plugin %s has no releases.', $plugin_name), MESSAGE_LEVEL_WARN);
 					header('Location: plugins.php');
 
 					exit;
@@ -2184,7 +2320,7 @@ function plugin_fetch_latest_plugins() : mixed {
 
 								if ($file_details === false) {
 									if (CACTI_WEB) {
-										raise_message('plugins_failed', __esc('Unable to get %s from GitHub/GitLab location.', $file), MESSAGE_LEVEL_ERROR);
+										raise_message('plugins_failed', __('Unable to get %s from GitHub/GitLab location.', $file), MESSAGE_LEVEL_ERROR);
 										header('Location: plugins.php');
 
 										exit;
@@ -2254,7 +2390,7 @@ function plugin_fetch_latest_plugins() : mixed {
 
 			if ($develop === false) {
 				if (CACTI_WEB) {
-					raise_message('plugins_failed', __esc('Unable to get develop repo data for plugin %s from GitHub/GitLab location.', $plugin_name), MESSAGE_LEVEL_ERROR);
+					raise_message('plugins_failed', __('Unable to get develop repo data for plugin %s from GitHub/GitLab location.', $plugin_name), MESSAGE_LEVEL_ERROR);
 					header('Location: plugins.php');
 
 					exit;
@@ -2329,7 +2465,7 @@ function plugin_fetch_latest_plugins() : mixed {
 
 							if ($file_details === false) {
 								if (CACTI_WEB) {
-									raise_message('plugins_failed', __esc('Unable to get %s from GitHub/GitLab location.', $file), MESSAGE_LEVEL_ERROR);
+									raise_message('plugins_failed', __('Unable to get %s from GitHub/GitLab location.', $file), MESSAGE_LEVEL_ERROR);
 									header('Location: plugins.php');
 
 									exit;
@@ -2402,9 +2538,9 @@ function plugin_fetch_latest_plugins() : mixed {
 	$updated_plugins = $updated;
 
 	if (cacti_sizeof($avail_plugins)) {
-		raise_message('plugins_fetched', __esc('There were \'%s\' Plugins found at The Cacti Groups GitHub site and \'%s\' Plugins Tags/Releases were retrieved and updated in %0.2f seconds.', $total_plugins, $updated_plugins, $end - $start), MESSAGE_LEVEL_INFO);
+		raise_message('plugins_fetched', __('There were \'%s\' Plugins found at The Cacti Groups GitHub site and \'%s\' Plugins Tags/Releases were retrieved and updated in %0.2f seconds.', $total_plugins, $updated_plugins, $end - $start), MESSAGE_LEVEL_INFO);
 	} else {
-		raise_message('plugins_fetched', __esc('Unable to reach The Cacti Groups GitHub site.  No plugin data retrieved in %0.2f seconds.', $end - $start), MESSAGE_LEVEL_WARN);
+		raise_message('plugins_fetched', __('Unable to reach The Cacti Groups GitHub site.  No plugin data retrieved in %0.2f seconds.', $end - $start), MESSAGE_LEVEL_WARN);
 	}
 
 	cacti_log(sprintf('PLUGIN STATS: Time:%0.2f Plugins:%d Updated:%d', $end - $start, cacti_sizeof($avail_plugins), $updated_plugins), false, 'SYSTEM');
@@ -2433,9 +2569,9 @@ function plugin_make_github_request(string $url, string $type = 'json') : mixed 
 		$headers  = [];
 		$header[] = 'X-GitHub-Api-Version: 2022-11-28';
 
-		if ($type == 'json') {
+		if ($type === 'json') {
 			$headers[] = 'Content-Type: application/json';
-		} elseif ($type == 'file') {
+		} elseif ($type === 'file') {
 			$file = sys_get_temp_dir() . '/curlfile.output.' . random_int(0, mt_getrandmax()) . '.tgz';
 
 			$fh = fopen($file, 'w');
@@ -2471,15 +2607,15 @@ function plugin_make_github_request(string $url, string $type = 'json') : mixed 
 		}
 
 		if ($errno == 0) {
-			if ($type == 'json') {
+			if ($type === 'json') {
 				return json_decode((string) $data, true);
 			}
 
-			if ($type == 'raw') {
+			if ($type === 'raw') {
 				return $data;
 			}
 
-			if ($type == 'file' && $file != '' && $fh !== false) {
+			if ($type === 'file' && $file != '' && $fh !== false) {
 				fclose($fh);
 
 				$data = file_get_contents($file);

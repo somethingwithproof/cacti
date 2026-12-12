@@ -6,6 +6,7 @@ import importlib.util
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,36 @@ SPEC.loader.exec_module(GATE)
 
 
 class ChangedPhpCoverageTest(unittest.TestCase):
+    def test_package_evidence_requires_both_scenarios_and_current_producers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            producers = ['tests/fixtures/Core/PackageArchive.php', 'tests/Helpers/RequestCoverage.php']
+            hashes = {}
+            for name in producers:
+                source = root / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text('fixture source\n')
+                hashes[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+            contract = {'name': 'package-archive', 'complete': True, 'assertions': 2,
+                        'producers': producers, 'hashes': hashes}
+            path = root / 'package-archive-test.json'
+            GATE.validate_package_contract({'contract': contract}, path, root)
+            for field in contract:
+                with self.subTest(missing=field), self.assertRaises(ValueError):
+                    GATE.validate_package_contract({'contract': {k: v for k, v in contract.items() if k != field}}, path, root)
+            for count in [0, 1, 3, True, '2']:
+                with self.subTest(count=count), self.assertRaises(ValueError):
+                    GATE.validate_package_contract({'contract': dict(contract, assertions=count)}, path, root)
+            with self.assertRaises(ValueError):
+                GATE.validate_package_contract({'contract': dict(contract, complete=False)}, path, root)
+            for name in producers:
+                with self.subTest(missing_producer=name), self.assertRaises(ValueError):
+                    GATE.validate_package_contract({'contract': dict(contract, hashes={k: v for k, v in hashes.items() if k != name})}, path, root)
+                (root / name).write_text('changed source\n')
+                with self.subTest(stale=name), self.assertRaises(ValueError):
+                    GATE.validate_package_contract({'contract': contract}, path, root)
+                (root / name).write_text('fixture source\n')
+
     def test_diff_uses_merge_base_and_ignores_deletion_only_files(self):
         diff = ('diff --git a/lib/a.php b/lib/a.php\n+++ b/lib/a.php\n'
                 '@@ -4,0 +5,2 @@\n+return true;\n+}\n'
@@ -42,6 +73,13 @@ class ChangedPhpCoverageTest(unittest.TestCase):
         self.assertTrue(GATE.passes({'covered': 0, 'executable': 0, 'files': {}}, 80))
         self.assertFalse(GATE.passes({'covered': 0, 'executable': 0, 'files': {
             'plugins.php': {'missing': True}}}, 80))
+
+    def test_configuration_only_change_needs_no_clover_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = GATE.measure({}, root / 'not-created.xml', root)
+            self.assertTrue(GATE.passes(result, 80))
+            self.assertEqual(result['files'], {})
 
     def test_deletion_only_changes_pass_without_a_coverage_report(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -129,6 +167,85 @@ class ChangedPhpCoverageTest(unittest.TestCase):
             report.write_text('<coverage/>')
             with self.assertRaisesRegex(ValueError, 'contains no reports'):
                 GATE.measure({}, report, root, root)
+
+    def test_test_only_change_with_request_reports_needs_no_clover_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            requests = root / 'requests'
+            requests.mkdir()
+            (requests / 'one.json').write_text(json.dumps({'root': '/var/www/html', 'coverage': {
+                '/var/www/html/plugins.php': {'2': 1}}, 'hashes': {}}))
+            result = GATE.measure({}, root / 'not-created.xml', root, requests)
+            self.assertEqual(result['executable'], 0)
+            self.assertTrue(GATE.passes(result, 80))
+
+    def test_changed_production_php_without_a_clover_report_fails_closed(self):
+        # pr-php-coverage.yml skips normalization when Pest wrote no Clover
+        # report.  If production PHP changed, request evidence alone, even
+        # evidence for the changed line, must not pass the gate.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            git = lambda *args: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
+                                               cwd=root, check=True, capture_output=True)
+            git('init', '--quiet')
+            (root / 'README.md').write_text('fixture\n')
+            git('add', 'README.md')
+            git('commit', '--quiet', '-m', 'base')
+            source = root / 'lib' / 'changed.php'
+            source.parent.mkdir()
+            source.write_text('<?php\nreturn true;\n')
+            git('add', 'lib/changed.php')
+            git('commit', '--quiet', '-m', 'change')
+            requests = root / 'requests'
+            requests.mkdir()
+            (requests / 'probe.json').write_text(json.dumps({
+                'root': str(root), 'coverage': {str(source): {'2': 1}},
+                'hashes': {str(source): hashlib.sha256(source.read_bytes()).hexdigest()}}))
+            gate = subprocess.run([sys.executable, str(Path(GATE.__file__).resolve()), '--base', 'HEAD~1',
+                                   '--report', str(root / 'coverage-changed.xml'), '--request-reports', str(requests),
+                                   '--minimum', '80'], cwd=root, capture_output=True, text=True)
+            self.assertNotEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+
+    def test_normalized_reports_require_current_tool_and_lock_without_changing_denominator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'library.php'
+            source.write_text('<?php\nreturn true;\n')
+            (root / 'tests/tools').mkdir(parents=True)
+            normalizer = root / 'tests/tools/normalize_request_coverage.php'
+            lock = root / 'composer.lock'
+            normalizer.write_text('normalizer fixture')
+            lock.write_text('locked dependencies fixture')
+            report = root / 'coverage.xml'
+            report.write_text(f'<coverage><project><file name="{source}">'
+                              '<line num="2" type="stmt" count="0"/>'
+                              '<line num="3" type="stmt" count="0"/>'
+                              '</file></project></coverage>')
+            requests = root / 'requests'
+            requests.mkdir()
+            metadata = {'normalizer_sha256': hashlib.sha256(normalizer.read_bytes()).hexdigest(),
+                        'composer_lock_sha256': hashlib.sha256(lock.read_bytes()).hexdigest(),
+                        'input_sha256': 'a' * 64}
+            snapshot = {'root': '/app', 'coverage': {'/app/library.php': {'2': 1}},
+                        'hashes': {'/app/library.php': hashlib.sha256(source.read_bytes()).hexdigest()},
+                        'normalization': metadata}
+            path = requests / 'one.json'
+            path.write_text(json.dumps(snapshot))
+            result = GATE.measure({'library.php': {2, 3}}, report, root, requests)
+            self.assertEqual((result['covered'], result['executable']), (1, 2))
+            self.assertFalse(GATE.passes(result, 80))
+            for field in metadata:
+                for value in ['', '0' * 63, None, True]:
+                    with self.subTest(field=field, value=value):
+                        snapshot['normalization'] = dict(metadata, **{field: value})
+                        path.write_text(json.dumps(snapshot))
+                        with self.assertRaises(ValueError):
+                            GATE.measure({'library.php': {2, 3}}, report, root, requests)
+            for value in [None, [], True]:
+                snapshot['normalization'] = value
+                path.write_text(json.dumps(snapshot))
+                with self.assertRaises(ValueError):
+                    GATE.measure({'library.php': {2, 3}}, report, root, requests)
 
     def test_bootstrap_instructions_remain_in_the_coverage_denominator(self):
         with tempfile.TemporaryDirectory() as directory:

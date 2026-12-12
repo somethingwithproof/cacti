@@ -230,6 +230,8 @@ function audit_database_defaults_file($username, $password, $hostname, $port) {
 }
 
 function upgrade_database() : void {
+	global $config;
+
 	$start = microtime(true);
 
 	cacti_log('NOTE: Upgrading Cacti, this will take a few minutes.', true, 'UPGRADE');
@@ -254,6 +256,12 @@ function upgrade_database() : void {
 	}
 
 	$pistart = microtime(true);
+
+	$php_binary = (string) read_config_option('path_php_binary');
+
+	if ($php_binary == '') {
+		$php_binary = PHP_BINARY;
+	}
 
 	// Upgrade plugins now
 	$plugins = glob(CACTI_PATH_PLUGINS . '/*', GLOB_ONLYDIR);
@@ -333,7 +341,9 @@ function upgrade_database() : void {
 							$return_var = 0;
 							$output     = [];
 
-							exec('php ' . CACTI_PATH_PLUGINS . '/' . $pname . '/database_upgrade.php --type=large --force-ver=' . $old,
+							exec(cacti_escapeshellarg($php_binary) . ' ' .
+								cacti_escapeshellarg(CACTI_PATH_PLUGINS . '/' . $pname . '/database_upgrade.php') .
+								' --type=large --force-ver=' . cacti_escapeshellarg((string) $old),
 								$output,
 								$return_var);
 
@@ -614,11 +624,10 @@ function report_audit_results(bool $output = true) : array {
 									}
 								}
 
-								// work around MariaDB compatibility issue
-								$c[$col]     = ! $c[$col] ?: str_replace('current_timestamp()', 'CURRENT_TIMESTAMP', $c[$col]);
-								$c[$col]     = ! $c[$col] ?: str_replace('on update', 'ON UPDATE', $c[$col]);
-								$dbc[$dbcol] = ! $dbc[$dbcol] ?: str_replace('current_timestamp()', 'CURRENT_TIMESTAMP', $dbc[$dbcol]);
-								$dbc[$dbcol] = ! $dbc[$dbcol] ?: str_replace('on update', 'ON UPDATE', $dbc[$dbcol]);
+								// work around MariaDB compatibility issue, keeping an empty, '0' or
+								// NULL value as stored rather than collapsing it to true, then '1'
+								$c[$col]     = str_replace(['current_timestamp()', 'on update'], ['CURRENT_TIMESTAMP', 'ON UPDATE'], (string) $c[$col]);
+								$dbc[$dbcol] = str_replace(['current_timestamp()', 'on update'], ['CURRENT_TIMESTAMP', 'ON UPDATE'], (string) $dbc[$dbcol]);
 
 								// work around MySQL 8.x simplified int columns
 								if (str_contains($dbc[$dbcol], 'int(')) {
@@ -1288,8 +1297,6 @@ function load_audit_database() : void {
 
 /**
  * display_version - displays version information
- *
- * @return void
  */
 function display_version() : void {
 	$version = get_cacti_cli_version();
@@ -1298,8 +1305,6 @@ function display_version() : void {
 
 /**
  * display_help - displays help information
- *
- * @return void
  */
 function display_help() : void {
 	display_version();

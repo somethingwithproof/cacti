@@ -291,8 +291,6 @@ function api_networks_duplicate(int $network_id) : void {
  *
  * @param mixed $network_ids A network id or an array of network ids
  * @param array $post        An array of post variables
- *
- * @return void
  */
 function api_networks_change_options(mixed $network_ids, array $post) : void {
 	if (!is_array($network_ids)) {
@@ -352,10 +350,10 @@ function api_networks_discover(int $network_id, bool $discover_debug, bool $disc
 				$response = call_remote_data_collector($poller_id, $url, 'AUTOM8');
 			}
 		} else {
-			raise_message('automation_message', __esc('Can Not Restart Discovery for Discovery in Progress for Network \'%s\'', $name), MESSAGE_LEVEL_ERROR);
+			raise_message('automation_message', __('Can Not Restart Discovery for Discovery in Progress for Network \'%s\'', $name), MESSAGE_LEVEL_ERROR);
 		}
 	} else {
-		raise_message('automation_message', __esc('Can Not Perform Discovery for Disabled Network \'%s\'', $name), MESSAGE_LEVEL_ERROR);
+		raise_message('automation_message', __('Can Not Perform Discovery for Disabled Network \'%s\'', $name), MESSAGE_LEVEL_ERROR);
 	}
 
 	force_session_data();
@@ -370,6 +368,8 @@ function form_actions() : void {
 
 	// if we are to save this form, instead of display it
 	if (isrv('selected_items')) {
+		csrf_require_post();
+
 		$selected_items = sanitize_unserialize_selected_items(gnrv('selected_items'));
 
 		if ($selected_items != false) {
@@ -412,7 +412,7 @@ function form_actions() : void {
 
 					$(function() {
 						//debugger;
-						DownloadStart(\'automation_networks.php?action=export&selected_items=' . gnrv('selected_items') . '\');
+						DownloadStart(' . cacti_js_encode(cacti_url('automation_networks.php', ['action' => 'export', 'selected_items' => serialize($selected_items)])) . ');
 					});
 				</script>
 				<iframe id="download_iframe" style="display:none;"></iframe>';
@@ -994,7 +994,7 @@ function networks() : void {
 		],
 		'nosort1' => [
 			'display' => __('Status'),
-			'align'   => 'right',
+			'align'   => 'center',
 			'sort'    => 'DESC',
 			'tip'     => __('The Current Status of this Networks Discovery')
 		],
@@ -1038,7 +1038,7 @@ function networks() : void {
 	if (cacti_sizeof($networks)) {
 		foreach ($networks as $network) {
 			if ($network['enabled'] == '') {
-				$mystat       = "<span class='disabled'>" . __('Disabled') . '</span>';
+				$mystat       = "<span class='deviceStatus deviceDisabled'>" . __('Disabled') . '</span>';
 				$progress     = '0/0/0';
 				$status       = [];
 				$updown['up'] = $updown['snmp'] = '0';
@@ -1058,7 +1058,7 @@ function networks() : void {
 						FROM automation_ips
 						WHERE network_id = ?', [$network['id']]);
 
-					$mystat   = "<span class='running'>" . __('Running') . '</span>';
+					$mystat   = "<span class='deviceStatus deviceRecovering'>" . __('Running') . '</span>';
 
 					if (empty($status['total'])) {
 						$progress = '0/0/0';
@@ -1083,7 +1083,7 @@ function networks() : void {
 					$updown['up']   = $network['up_hosts'];
 					$updown['snmp'] = $network['snmp_hosts'];
 
-					$mystat   = "<span class='idle'>" . __('Idle') . '</span>';
+					$mystat   = "<span class='deviceStatus deviceUp'>" . __('Idle') . '</span>';
 					$progress = '0/0/0';
 				}
 			}
@@ -1094,7 +1094,7 @@ function networks() : void {
 			form_selectable_ecell($network['data_collector'], $network['id']);
 			form_selectable_cell($sched_types[$network['sched_type']], $network['id']);
 			form_selectable_cell(number_format_i18n($network['total_ips']), $network['id'], '', 'right');
-			form_selectable_cell($mystat, $network['id'], '', 'right');
+			form_selectable_cell($mystat, $network['id'], '', 'center');
 			form_selectable_cell($progress, $network['id'], '', 'right');
 			form_selectable_cell(number_format_i18n($updown['up']) . '/' . number_format_i18n($updown['snmp']), $network['id'], '', 'right');
 			form_selectable_cell(number_format_i18n($network['threads']), $network['id'], '', 'right');

@@ -1,29 +1,26 @@
 category	location	match
 cmd_exec	./cactid.php		exec('pgrep -a php | grep cactid.php', $output);
-cmd_exec	./cli/audit_database.php								exec('php ' . CACTI_PATH_PLUGINS . '/' . $pname . '/database_upgrade.php --type=large --force-ver=' . $old,
+cmd_exec	./cli/audit_database.php								exec(cacti_escapeshellarg($php_binary) . ' ' .
 cmd_exec	./cli/audit_database.php				$db_shell = trim((string) shell_exec('which mysql'));
 cmd_exec	./cli/audit_database.php				exec($cmd, $output, $error);
 cmd_exec	./cli/audit_database.php		exec('php ' . CACTI_PATH_CLI . '/upgrade_database.php --debug', $output, $return_var);
 cmd_exec	./cli/batchgapfix.php			exec($command, $output, $return_var);
 cmd_exec	./cli/float_rrdfiles.php					$response = exec($command, $output, $return);
 cmd_exec	./cli/float_rrdfiles.php				$response = exec($command, $output, $return);
-cmd_exec	./cli/push_out_hosts.php		passthru($php_binary . ' ' . CACTI_PATH_CLI . '/rebuild_poller_cache.php ' . $parameters);
+cmd_exec	./cli/push_out_hosts.php		passthru($command, $exit_code);
 cmd_exec	./cli/remove_broken_graphs.php		$stty  = shell_exec('stty size');
-cmd_exec	./cli/rrdresize.php		$process = proc_open($path_rrdtool . ' -', $fds, $pipes);
+cmd_exec	./cli/rrdresize.php		$process = proc_open([$path_rrdtool, '-'], $fds, $pipes);
 cmd_exec	./cli/splice_rrd.php		$result      = exec($command, $output, $return_var);
 cmd_exec	./cli/splice_rrd.php	$response = shell_exec(cacti_escapeshellcmd($rrdtool));
 cmd_exec	./cli/splice_rrd.php	shell_exec(cacti_escapeshellcmd($rrdtool) . ' dump ' . cacti_escapeshellarg($newrrd) . ' > ' . cacti_escapeshellarg($newxmlfile));
 cmd_exec	./cli/splice_rrd.php	shell_exec(cacti_escapeshellcmd($rrdtool) . ' dump ' . cacti_escapeshellarg($oldrrd) . ' > ' . cacti_escapeshellarg($oldxmlfile));
 cmd_exec	./cli/update_heartbeat.php				$result = exec($command, $output, $return_code);
 cmd_exec	./cmd.php			$cactiphp = proc_open($command, $cactides, $pipes);
-cmd_exec	./cmd_realtime.php				$cactiphp = proc_open(read_config_option('path_php_binary') . ' -q ' . CACTI_PATH_BASE . '/script_server.php realtime ' . cacti_escapeshellarg($poller_id), $cactides, $pipes);
+cmd_exec	./cmd_realtime.php				$cactiphp = proc_open($command, $cactides, $pipes);
 cmd_exec	./graph_realtime.php			shell_exec($php_binary . ' -q ' . $script_path . ' ' . $args);
-cmd_exec	./host.php		shell_exec(cacti_escapeshellcmd((string) read_config_option('path_php_binary')) . ' -q ' . cacti_escapeshellarg(CACTI_PATH_CLI . '/poller_reindex_hosts.php') . ' --qid=all --id=' . $host_id);
+cmd_exec	./host.php		shell_exec(cacti_escapeshellcmd((string) read_config_option('path_php_binary')) . ' -q ' . cacti_escapeshellarg(CACTI_PATH_CLI . '/poller_reindex_hosts.php') . ' --qid=all --id=' . cacti_escapeshellarg((string) $host_id));
 cmd_exec	./install/functions.php				$shell_output       = shell_exec(cacti_escapeshellcmd((string) read_config_option('path_php_binary')) . ' -q ' . cacti_escapeshellarg(CACTI_PATH_CLI . '/import_package.php') . ' --filename=' . cacti_escapeshellarg("/$path/$xmlfile") . ' --info');
 cmd_exec	./install/install.php			print '<li>' . __('The shell_exec() and/or exec() functions are currently blocked.') . '<br>' . __('See the PHP Manual: <a href="http://php.net/manual/en/ini.core.php#ini.disable-functions">Disable Functions</a>.') . '</li>';
-cmd_exec	./lib/database.php				exec("$dump_esc $options $credentials_string " . cacti_escapeshellarg($database) . ($tables_esc !== '' ? ' ' . $tables_esc : '') . " > $output_esc", $output, $retval);
-cmd_exec	./lib/database.php				exec("$dump_esc $options $credentials_string --user=" . cacti_escapeshellarg($username) . ' --password=' . cacti_escapeshellarg($password) . ' ' . cacti_escapeshellarg($database) . ($tables_esc !== '' ? ' ' . $tables_esc : '') . " > $output_esc", $output, $retval);
-cmd_exec	./lib/database.php			exec("$dump_esc $options $credentials_string " . cacti_escapeshellarg($database) . ' version >/dev/null 2>&1', $output, $retval);
 cmd_exec	./lib/database.php			exec("$dump_esc $options $credentials_string " . cacti_escapeshellarg($database) . ($tables_esc !== '' ? ' ' . $tables_esc : '') . " > $output_esc", $output, $retval);
 cmd_exec	./lib/dsstats.php		$process = proc_open($command, $fds, $pipes);
 cmd_exec	./lib/functions.php							$output = shell_exec($script_path);
@@ -71,6 +68,7 @@ cmd_exec	./lib/poller.php		$process = proc_open('exec ' . $cmd_full, $descriptor
 cmd_exec	./lib/poller.php	 *                                    of the proc_open() and proc_close() functions (php 4.3+)
 cmd_exec	./lib/poller.php	 * @param array  $pipes               The array of r/w pipes returned from proc_open()
 cmd_exec	./lib/poller.php	 * @param mixed  $proc_fd             The file descriptor returned from proc_open()
+cmd_exec	./lib/poller_script.php		$process = @proc_open($command, $descriptors, $pipes, null, $env);
 cmd_exec	./lib/rrd.php			$process = proc_open([$path, '-'], $descriptors, $pipes, null, null, ['bypass_shell' => true]);
 cmd_exec	./lib/rrdcheck.php		$process = proc_open($command, $fds, $pipes);
 cmd_exec	./lib/snmp.php			// exec() does not capture, so the walk output can never contain either.
@@ -78,8 +76,8 @@ cmd_exec	./lib/snmp.php			exec($command, $snmp_value, $return_var);
 cmd_exec	./lib/snmp.php			exec($command, $snmp_value, $return_var);
 cmd_exec	./lib/snmp.php			exec($command, $snmp_value, $return_var);
 cmd_exec	./lib/snmpagent.php		// add pollers of a distributed system (future)
-cmd_exec	./lib/spikekill.php			$dump_output = shell_exec(cacti_escapeshellcmd(read_config_option('path_rrdtool')) . ' dump ' . cacti_escapeshellarg($this->rrdfile) . ' 2>&1 > ' . cacti_escapeshellarg($xmlfile));
-cmd_exec	./lib/spikekill.php			$response = shell_exec(cacti_escapeshellcmd(read_config_option('path_rrdtool')) . ' restore -f -r ' . cacti_escapeshellarg($xmlfile) . ' ' . cacti_escapeshellarg($rrdfile));
+cmd_exec	./lib/spikekill.php			exec(cacti_escapeshellcmd(read_config_option('path_rrdtool')) . ' dump ' . cacti_escapeshellarg($this->rrdfile) . ' 2>&1 > ' . cacti_escapeshellarg($xmlfile), $dump_output, $dump_status);
+cmd_exec	./lib/spikekill.php			exec(cacti_escapeshellcmd(read_config_option('path_rrdtool')) . ' restore -f -r ' . cacti_escapeshellarg($xmlfile) . ' ' . cacti_escapeshellarg($rrdfile) . ' 2>&1', $response, $status);
 cmd_exec	./lib/utility.php							$nproc = system('nproc');
 cmd_exec	./lib/utility.php				exec('/usr/bin/free', $output, $exit_code);
 cmd_exec	./lib/utility.php			exec('wmic os get FreePhysicalMemory', $memInfo['FreePhysicalMemory']);
@@ -93,11 +91,9 @@ cmd_exec	./lib/utility.php		$json     = shell_exec($php . ' -q ' . $php_file);
 cmd_exec	./lib/utility.php		$json     = shell_exec($php . ' -q ' . $php_file);
 cmd_exec	./poller_realtime.php	shell_exec("$command_string $extra_args");
 cmd_exec	./poller_spikekill.php				$response = exec(cacti_escapeshellcmd((string) read_config_option('path_php_binary')) . ' -q ' .
-cmd_exec	./remote_agent.php									$cactiphp = proc_open(read_config_option('path_php_binary') . ' -q ' . CACTI_PATH_BASE . '/script_server.php realtime ' . cacti_escapeshellarg($poller_id), $cactides, $pipes);
+cmd_exec	./remote_agent.php									$cactiphp = proc_open($command, $cactides, $pipes);
 cmd_exec	./script_server.php					exec("TASKLIST /FO LIST /FI \"PID eq $ppid\"", $out);
-cmd_exec	./scripts/sql.php	$sql = shell_exec($cmd);
 cmd_exec	./scripts/ss_netsnmp_lmsensors.php			$virtual = intval(shell_exec('/usr/bin/hostnamectl 2> /dev/null | grep -i virtual | wc -l'));
-cmd_exec	./scripts/ss_sql.php		$result = shell_exec($cmd) ?? '';
 cmd_exec	./snmpagent_mibcache.php			exec($php . ' ' . $extra_args . ' > /dev/null &');
 cmd_exec	./snmpagent_mibcache.php			popen('start "CactiSNMPCacheChild" /I ' . $php . ' ' . $extra_args, 'r');
 cmd_exec	./snmpagent_persist.php			exec($php . ' ' . $extra_args . ' > /dev/null &');
@@ -138,9 +134,6 @@ fs_write	./cactid.php		$STDERR = fopen('/dev/null', 'wb');
 fs_write	./cactid.php		$STDERR = fopen('null', 'wb');
 fs_write	./cli/audit_database.php		if (file_put_contents($path, $contents) === false) {
 fs_write	./cli/clone_device_template.php			$fin = fopen('php://stdin', 'r');
-fs_write	./cli/float_rrdfiles.php					$lf = fopen(sys_get_temp_dir() . '/cacti_float_rrdfiles.log', 'a');
-fs_write	./cli/float_rrdfiles.php				$fp = fopen($tmp_file, 'w');
-fs_write	./cli/genkey.php				if (file_put_contents("$keypair_path/package.key", $privKey)) {
 fs_write	./cli/genkey.php			if (file_put_contents("$keypair_path/package.pub", $pubKey)) {
 fs_write	./cli/genkey.php		file_put_contents("$keypair_path/package.info", $package_info);
 fs_write	./cli/genmanifest.php					$filesystem->writeFile("$dir/package.manifest", json_encode($package_manifest, JSON_PRETTY_PRINT));
@@ -178,6 +171,8 @@ fs_write	./lib/csp_report_endpoint.php	$inputStream = fopen('php://input', 'rb')
 fs_write	./lib/database.php					file_put_contents(sys_get_temp_dir() . '/cacti-option.log',
 fs_write	./lib/database.php					file_put_contents(sys_get_temp_dir() . '/cacti-option.log',
 fs_write	./lib/database.php		file_put_contents(sys_get_temp_dir() . '/cacti-sql.log', get_debug_prefix() . $line, FILE_APPEND);
+fs_write	./lib/database.php		if (file_put_contents($path, $contents) !== strlen($contents)) {
+fs_write	./lib/float_rrd_temp.php			$handle = @fopen($path, $mode);
 fs_write	./lib/functions.php					file_put_contents(sys_get_temp_dir() . '/cacti-option.log', get_debug_prefix() .
 fs_write	./lib/functions.php				file_put_contents($tmp_file, 'cacti');
 fs_write	./lib/functions.php				file_put_contents(sys_get_temp_dir() . '/cacti-option.log', get_debug_prefix() .
@@ -191,16 +186,18 @@ fs_write	./lib/functions.php		$fp = fopen($file_name, 'r');
 fs_write	./lib/import.php							$file = fopen($filename, 'wb');
 fs_write	./lib/import.php		$f   = fopen($filename, 'r');
 fs_write	./lib/installer.php				$file          = fopen($cacheFile, 'r');
-fs_write	./lib/package.php		$f = fopen("compress.zlib://$tmpdir/" . clean_up_name($name) . '.xml.gz','wb');
+fs_write	./lib/package.php		$f = fopen("compress.zlib://$tmpdir/" . $archive_name . '.xml.gz','wb');
 fs_write	./lib/package.php		file_put_contents($xmlfile, $template);
+fs_write	./lib/package_key_writer.php			if (@file_put_contents($temporary, $pem) === false || !@chmod($temporary, 0600) || !@rename($temporary, $destination_path)) {
 fs_write	./lib/plugins.php						file_put_contents($restore_path . '/' . $basefile, $output);
 fs_write	./lib/plugins.php				$fh = fopen($file, 'w');
 fs_write	./lib/plugins.php				file_put_contents($tmpfile, $file_data);
 fs_write	./lib/poller.php												file_put_contents($mypath, $contents);
 fs_write	./lib/poller.php									if (file_put_contents($tmpfile, $contents) !== false) {
 fs_write	./lib/poller.php								file_put_contents($mypath, $contents);
+fs_write	./lib/poller_script.php		$stream = @fopen($url, 'rb', false, $context);
 fs_write	./lib/rrd.php			$written = file_put_contents($temporary, $contents, LOCK_EX);
-fs_write	./lib/spikekill.php			return file_put_contents($xmlfile, $output);
+fs_write	./lib/spikekill.php			return @file_put_contents($xmlfile, $output);
 fs_write	./package_import.php							file_put_contents($xmlfile, $data);
 fs_write	./package_import.php						file_put_contents($xmlfile, $data);
 fs_write	./package_import.php						file_put_contents($xmlfile, $data);
@@ -214,6 +211,7 @@ fs_write	./script_server.php		define('STDIN', fopen('php://stdin', 'r'));
 fs_write	./script_server.php		define('STDOUT', fopen('php://stdout', 'w'));
 fs_write	./scripts/ss_net_snmp_disk_bytes.php				file_put_contents("$tmpdir/$tmpfile", $data);
 fs_write	./scripts/ss_net_snmp_disk_io.php				file_put_contents("$tmpdir/$tmpfile", $data);
+fs_write	./scripts/ss_webhits.php		$log = @fopen($log_path, 'rb');
 fs_write	./snmpagent_mibcachechild.php				file_put_contents($path_mibcache, '<?php $cache = ' . var_export($cache, true) . ';', LOCK_EX);
 fs_write	./snmpagent_mibcachechild.php		$lock = fopen($path_mibcache_lock, 'w');
 fs_write	./support.php		$fp = @fopen($file, 'rb');
@@ -245,6 +243,7 @@ header_redirect	./aggregate_templates.php			header('Location: aggregate_template
 header_redirect	./aggregate_templates.php			header('Location: aggregate_templates.php?action=edit&id=' . gnrv('id'));
 header_redirect	./aggregate_templates.php		header('Location: aggregate_templates.php?action=edit&id=' . $id);
 header_redirect	./auth_2fa.php		header('Location: logout.php');
+header_redirect	./auth_2fa.php		header('Location: logout.php');
 header_redirect	./auth_changepassword.php				header("Location: $referer");
 header_redirect	./auth_changepassword.php				header('Location: logout.php');
 header_redirect	./auth_changepassword.php			header('Location:index.php');
@@ -255,12 +254,13 @@ header_redirect	./auth_profile.php		header('Location: auth_profile.php' . $tab);
 header_redirect	./auth_resetpassword.php				header('Location: index.php');
 header_redirect	./automation_devices.php			header('Location: automation_devices.php');
 header_redirect	./automation_devices.php		header('Location: automation_devices.php');
-header_redirect	./automation_graph_rules.php						header('Location: automation_graph_rules.php?header=false&action=edit&id=' . grv('id'));
 header_redirect	./automation_graph_rules.php				header('Location: automation_graph_rules.php?action=edit&id=' . grv('id') . '&rule_type=' . AUTOMATION_RULE_TYPE_GRAPH_ACTION);
 header_redirect	./automation_graph_rules.php				header('Location: automation_graph_rules.php?action=edit&id=' . grv('id') . '&rule_type=' . AUTOMATION_RULE_TYPE_GRAPH_MATCH);
 header_redirect	./automation_graph_rules.php				header('Location: automation_graph_rules.php?action=item_edit&id=' . grv('id') . '&item_id=' . ($item_id === null ? grv('item_id') : $item_id) . '&rule_type=' . AUTOMATION_RULE_TYPE_GRAPH_ACTION);
 header_redirect	./automation_graph_rules.php				header('Location: automation_graph_rules.php?action=item_edit&id=' . grv('id') . '&item_id=' . ($item_id === null ? grv('item_id') : $item_id) . '&rule_type=' . AUTOMATION_RULE_TYPE_GRAPH_MATCH);
 header_redirect	./automation_graph_rules.php				header('Location: automation_graph_rules.php?header=false&action=edit&id=' . grv('id') . '&rule_type=' . AUTOMATION_RULE_TYPE_GRAPH_ACTION);
+header_redirect	./automation_graph_rules.php				header('Location: automation_graph_rules.php?header=false&action=edit&id=' . grv('id'));
+header_redirect	./automation_graph_rules.php				header('Location: automation_graph_rules.php?header=false&action=edit&id=' . grv('id'));
 header_redirect	./automation_graph_rules.php			header('Location: automation_graph_rules.php');
 header_redirect	./automation_graph_rules.php			header('Location: automation_graph_rules.php');
 header_redirect	./automation_graph_rules.php			header('Location: automation_graph_rules.php');
@@ -303,11 +303,12 @@ header_redirect	./automation_templates.php		header('Location: automation_templat
 header_redirect	./automation_templates.php		header('Location: automation_templates.php?action=edit&id=' . grv('id'));
 header_redirect	./automation_templates.php		header('Location: automation_templates.php?action=edit&id=' . grv('id'));
 header_redirect	./automation_templates.php		header('Location: automation_templates.php?action=import');
-header_redirect	./automation_tree_rules.php						header('Location: automation_tree_rules.php?header=false&action=edit&id=' . get_request_var('id'));
 header_redirect	./automation_tree_rules.php				header('Location: automation_tree_rules.php?action=edit&id=' . grv('id') . '&rule_type=' . AUTOMATION_RULE_TYPE_TREE_ACTION);
 header_redirect	./automation_tree_rules.php				header('Location: automation_tree_rules.php?action=edit&id=' . grv('id') . '&rule_type=' . AUTOMATION_RULE_TYPE_TREE_MATCH);
 header_redirect	./automation_tree_rules.php				header('Location: automation_tree_rules.php?action=item_edit&id=' . grv('id') . '&item_id=' . ($automation_graph_rule_item_id === null ? grv('item_id') : $automation_graph_rule_item_id) . '&rule_type=' . AUTOMATION_RULE_TYPE_TREE_ACTION);
 header_redirect	./automation_tree_rules.php				header('Location: automation_tree_rules.php?action=item_edit&id=' . grv('id') . '&item_id=' . grv('item_id') . '&rule_type=' . AUTOMATION_RULE_TYPE_TREE_MATCH);
+header_redirect	./automation_tree_rules.php				header('Location: automation_tree_rules.php?header=false&action=edit&id=' . grv('id'));
+header_redirect	./automation_tree_rules.php				header('Location: automation_tree_rules.php?header=false&action=edit&id=' . grv('id'));
 header_redirect	./automation_tree_rules.php				header('Location: automation_tree_rules.php?header=false&action=item_edit&id=' . grv('id') . '&item_id=' . grv('item_id') . '&rule_type=' . AUTOMATION_RULE_TYPE_TREE_MATCH);
 header_redirect	./automation_tree_rules.php			header('Location: automation_tree_rules.php');
 header_redirect	./automation_tree_rules.php			header('Location: automation_tree_rules.php');
@@ -337,15 +338,14 @@ header_redirect	./clog.php			header('Location: logout.php?action=remote');
 header_redirect	./clog.php			header('Location: permission_denied.php');
 header_redirect	./clog_user.php			header('Location: logout.php?action=remote');
 header_redirect	./clog_user.php			header('Location: permission_denied.php');
-header_redirect	./color.php					header('Location: color.php?action=import');
 header_redirect	./color.php				header('Location: color.php');
-header_redirect	./color.php				header('Location: color.php?action=edit&id=' . (empty($color_id) ? gnrv('id') : $color_id));
-header_redirect	./color.php				header('Location: color.php?action=import');
+header_redirect	./color.php				header('Location: color.php?action=edit&id=' . gnrv('id'));
 header_redirect	./color.php			header('Location: color.php');
+header_redirect	./color.php			header('Location: color.php?action=import');
 header_redirect	./color_templates.php				header('Location: color_templates.php?action=item_edit&color_template_item_id=' . ($color_template_item_id === null ? gnrv('color_template_item_id') : $color_template_item_id) . '&color_template_id=' . gnrv('color_template_id'));
 header_redirect	./color_templates.php				header('Location: color_templates.php?action=template_edit&color_template_id=' . gnrv('color_template_id'));
 header_redirect	./color_templates.php			header('Location: color_templates.php');
-header_redirect	./color_templates.php			header('Location: color_templates.php?action=template_edit&color_template_id=' . ($color_template_id === null ? gfrv('color_template_id') : $color_template_id));
+header_redirect	./color_templates.php			header('Location: color_templates.php?action=template_edit&color_template_id=' . ($color_template_id ?? gfrv('color_template_id')));
 header_redirect	./color_templates.php			header('Location: color_templates.php?action=template_edit&color_template_id=' . grv('color_template_id'));
 header_redirect	./color_templates.php			header('Location: color_templates.php?action=template_edit&color_template_id=' . grv('color_template_id'));
 header_redirect	./color_templates.php			header('Location: color_templates.php?action=template_edit&color_template_id=' . grv('id'));
@@ -356,6 +356,7 @@ header_redirect	./data_debug.php					header('Location: data_debug.php?debug=1');
 header_redirect	./data_debug.php				header('Location: data_debug.php?action=view&id=' . gfrv('id'));
 header_redirect	./data_debug.php				header('Location: data_debug.php?action=view&id=' . gfrv('id'));
 header_redirect	./data_input.php				header('Location: data_input.php');
+header_redirect	./data_input.php				header('Location: data_input.php?action=edit&id=' . (empty($save['id']) ? '' : $save['id']));
 header_redirect	./data_input.php				header('Location: data_input.php?action=edit&id=' . grv('data_input_id'));
 header_redirect	./data_input.php				header('Location: data_input.php?action=field_edit&data_input_id=' . grv('data_input_id') . '&id=' . ($data_input_field_id === null ? grv('id') : $data_input_field_id) . (!ierv('input_output') ? '&type=' . grv('input_output') : ''));
 header_redirect	./data_input.php			header('Location: data_input.php');
@@ -476,18 +477,12 @@ header_redirect	./include/js/index.php	header('Location:../index.php');
 header_redirect	./include/themes/cacti/default/index.php	header('Location:../index.php');
 header_redirect	./include/themes/cacti/images/index.php	header('Location:../index.php');
 header_redirect	./include/themes/cacti/index.php	header('Location:../index.php');
-header_redirect	./include/themes/carrot/default/index.php	header('Location:../index.php');
-header_redirect	./include/themes/carrot/images/index.php	header('Location:../index.php');
-header_redirect	./include/themes/carrot/index.php	header('Location:../index.php');
 header_redirect	./include/themes/dark/default/index.php	header('Location:../index.php');
 header_redirect	./include/themes/dark/images/index.php	header('Location:../index.php');
 header_redirect	./include/themes/dark/index.php	header('Location:../index.php');
 header_redirect	./include/themes/deepness/default/index.php	header('Location:../index.php');
 header_redirect	./include/themes/deepness/images/index.php	header('Location:../index.php');
 header_redirect	./include/themes/deepness/index.php	header('Location:../index.php');
-header_redirect	./include/themes/hollyberry/default/index.php	header('Location:../index.php');
-header_redirect	./include/themes/hollyberry/images/index.php	header('Location:../index.php');
-header_redirect	./include/themes/hollyberry/index.php	header('Location:../index.php');
 header_redirect	./include/themes/index.php	header('Location:../index.php');
 header_redirect	./include/themes/midwinter/default/index.php	header('Location:../index.php');
 header_redirect	./include/themes/midwinter/images/index.php	header('Location:../index.php');
@@ -521,7 +516,7 @@ header_redirect	./lib/auth.php					header('Location: ' . CACTI_PATH_URL . 'index
 header_redirect	./lib/auth.php					header('Location: graph_view.php');
 header_redirect	./lib/auth.php					header('Location: index.php');
 header_redirect	./lib/auth.php				header('Location: ' . CACTI_PATH_URL . 'graph_view.php' . ($newtheme ? '?newtheme=1' : ''));
-header_redirect	./lib/clog_webapi.php				header('Location: clog.php?filename=' . basename($logfile));
+header_redirect	./lib/clog_webapi.php				header('Location: clog.php?filename=' . rawurlencode(basename($logfile)));
 header_redirect	./lib/clog_webapi.php			header('Location: ' . get_current_page());
 header_redirect	./lib/functions.php		header('Location: ' . cacti_url(sanitize_redirect_path($path), $params));
 header_redirect	./lib/html_form.php				header('Location: ' . $page);
@@ -540,8 +535,10 @@ header_redirect	./lib/html_reports.php				header('Location: ' . get_reports_page
 header_redirect	./lib/html_reports.php			header('Location: ' . get_reports_page() . '?action=item_edit&id=' . gnrv('report_id') . '&item_id=' . (empty($item_id) ? gnrv('id') : $item_id));
 header_redirect	./lib/html_reports.php			header('Location: ' . get_reports_page());
 header_redirect	./lib/html_reports.php			header('Location: ' . get_reports_page());
+header_redirect	./lib/html_reports.php			header('Location: ' . get_reports_page());
 header_redirect	./lib/html_reports.php			header('Location: ' . reports_redirect_url(get_reports_page(), (empty($id) ? $post['id'] : $id)));
 header_redirect	./lib/html_tree.php				header('Location: permission_denied.php');
+header_redirect	./lib/html_tree.php			header('Location: permission_denied.php');
 header_redirect	./lib/html_tree.php			header('Location: permission_denied.php');
 header_redirect	./lib/index.php	header('Location:../index.php');
 header_redirect	./lib/plugins.php											header('Location: plugins.php');
@@ -567,6 +564,7 @@ header_redirect	./log/index.php	header('Location:../index.php');
 header_redirect	./login_providers.php			header('Location: login_providers.php');
 header_redirect	./login_providers.php			header('Location: login_providers.php?action=edit&id=' . (empty($id) ? gnrv('id') : $id));
 header_redirect	./login_providers.php		header('Location: login_providers.php');
+header_redirect	./logout.php		header('Location: ' . $slo_url);
 header_redirect	./logout.php		header('Location: index.php');
 header_redirect	./managers.php					header('Location: managers.php');
 header_redirect	./managers.php				header('Location: managers.php?action=edit&id=' . gnrv('id') . '&tab=notifications');
@@ -575,7 +573,6 @@ header_redirect	./managers.php		header('Location: managers.php?action=edit&id=' 
 header_redirect	./mibs/index.php	header('Location:../index.php');
 header_redirect	./oauth2.php		header('Location: ' . $authUrl);
 header_redirect	./package.php			header('Location: package.php');
-header_redirect	./package_import.php									header('Location: package_import.php?package_location=' . $package_location);
 header_redirect	./package_import.php						header('Location: package_import.php');
 header_redirect	./package_import.php					header('Location: package_import.php');
 header_redirect	./package_import.php				header('Location: package_import.php');
@@ -629,11 +626,13 @@ header_redirect	./service/index.php	header('Location:../index.php');
 header_redirect	./settings.php			header('Location: settings.php?header=false&tab=' . grv('tab'));
 header_redirect	./settings.php			header('Location: settings.php?tab=' . grv('tab'));
 header_redirect	./settings.php			header('Location: settings.php?tab=' . urlencode($tab));
+header_redirect	./sites.php						header('Location: sites.php?header=false');
 header_redirect	./sites.php			header('Location: sites.php');
 header_redirect	./sites.php			header('Location: sites.php?action=edit&id=' . (empty($site_id) ? gnrv('id') : $site_id));
 header_redirect	./support.php			header('Location: support.php?tab=summary');
 header_redirect	./support.php		header('Location: support.php?tab=summary');
 header_redirect	./templates_export.php					header('Location: templates_export.php');
+header_redirect	./templates_export.php				header('Location: templates_export.php');
 header_redirect	./templates_import.php				header('Location: templates_import.php');
 header_redirect	./templates_import.php				header('Location: templates_import.php');
 header_redirect	./tests/index.php	header('Location:../index.php');
@@ -648,22 +647,19 @@ header_redirect	./tree.php				header('Location: tree.php');
 header_redirect	./tree.php			header('Location: tree.php');
 header_redirect	./tree.php			header('Location: tree.php');
 header_redirect	./tree.php			header('Location: tree.php');
-header_redirect	./tree.php			header('Location: tree.php?action=edit&id=' . (isset($tree_id) ? $tree_id : ''));
+header_redirect	./tree.php			header('Location: tree.php?action=edit&id=' . ($tree_id ?? ''));
 header_redirect	./tree.php		header('Location: tree.php');
 header_redirect	./tree.php		header('Location: tree.php');
 header_redirect	./tree.php		header('Location: tree.php');
+header_redirect	./tree.php		header('Location: tree.php');
 header_redirect	./user_admin.php					header('Location: user_admin.php');
 header_redirect	./user_admin.php					header('Location: user_admin.php');
 header_redirect	./user_admin.php					header('Location: user_admin.php');
 header_redirect	./user_admin.php					header('Location: user_admin.php');
 header_redirect	./user_admin.php					header('Location: user_admin.php');
+header_redirect	./user_admin.php				header('Location: user_admin.php?action=user_edit&tab=' . $permission_tab . '&id=' . gnrv('id'));
 header_redirect	./user_admin.php				header('Location: user_admin.php?action=user_edit&tab=graph_perms_edit&id=' . gnrv('id'));
 header_redirect	./user_admin.php			header('Location: user_admin.php');
-header_redirect	./user_admin.php			header('Location: user_admin.php?action=user_edit&tab=permsd&id=' . gnrv('id'));
-header_redirect	./user_admin.php			header('Location: user_admin.php?action=user_edit&tab=permsg&id=' . gnrv('id'));
-header_redirect	./user_admin.php			header('Location: user_admin.php?action=user_edit&tab=permsgr&id=' . gnrv('id'));
-header_redirect	./user_admin.php			header('Location: user_admin.php?action=user_edit&tab=permste&id=' . gnrv('id'));
-header_redirect	./user_admin.php			header('Location: user_admin.php?action=user_edit&tab=permstr&id=' . gnrv('id'));
 header_redirect	./user_admin.php		header('Location: user_admin.php?action=user_edit&id=' . (empty($user_id) ? gfrv('id') : $user_id));
 header_redirect	./user_admin.php		header('Location: user_admin.php?action=user_edit&tab=' . gnrv('tab') . '&id=' . gnrv('id'));
 header_redirect	./user_admin.php		header('Location: user_admin.php?action=user_edit&tab=graph_perms_edit&id=' . grv('user_id'));
@@ -671,13 +667,9 @@ header_redirect	./user_group_admin.php					header('Location: user_group_admin.ph
 header_redirect	./user_group_admin.php					header('Location: user_group_admin.php');
 header_redirect	./user_group_admin.php					header('Location: user_group_admin.php');
 header_redirect	./user_group_admin.php					header('Location: user_group_admin.php');
+header_redirect	./user_group_admin.php				header('Location: user_group_admin.php?action=edit&tab=' . $permission_tab . '&id=' . gnrv('id'));
 header_redirect	./user_group_admin.php			header('Location: user_group_admin.php');
 header_redirect	./user_group_admin.php			header('Location: user_group_admin.php?action=edit&tab=general&id=' . (isset($group_id) && $group_id > 0 ? $group_id : gnrv('id')));
-header_redirect	./user_group_admin.php			header('Location: user_group_admin.php?action=edit&tab=members&id=' . gnrv('id'));
-header_redirect	./user_group_admin.php			header('Location: user_group_admin.php?action=edit&tab=permsd&id=' . gnrv('id'));
-header_redirect	./user_group_admin.php			header('Location: user_group_admin.php?action=edit&tab=permsg&id=' . gnrv('id'));
-header_redirect	./user_group_admin.php			header('Location: user_group_admin.php?action=edit&tab=permste&id=' . gnrv('id'));
-header_redirect	./user_group_admin.php			header('Location: user_group_admin.php?action=edit&tab=permstr&id=' . gnrv('id'));
 header_redirect	./user_group_admin.php			header('Location: user_group_admin.php?action=edit&tab=realms&id=' . grv('id'));
 header_redirect	./user_group_admin.php			header('Location: user_group_admin.php?action=edit&tab=settings&id=' . gnrv('id'));
 header_redirect	./user_group_admin.php		header('Location: user_group_admin.php?action=edit&tab=' . gnrv('tab') . '&id=' . gnrv('id'));

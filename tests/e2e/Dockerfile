@@ -11,7 +11,7 @@
 # | http://www.cacti.net/                                                   |
 # +-------------------------------------------------------------------------+
 
-FROM php:8.3-apache AS runtime
+FROM php:8.6-apache@sha256:17e914da4f48db2a395f3a9e69206cd311b2d8dfdebc802477a31a69a246ecff AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -81,12 +81,21 @@ RUN chmod +x /usr/local/bin/cacti-entrypoint
 
 # Instrument only the explicitly selected disposable coverage image.
 RUN if [ "$CACTI_E2E_COVERAGE" = "1" ]; then \
-		pecl install xdebug-3.5.0 \
+		pecl install xdebug-3.5.3 \
 		&& docker-php-ext-enable xdebug \
 		&& printf '%s\n' 'xdebug.mode=coverage' \
 		'auto_prepend_file=/var/www/html/tests/fixtures/Coverage/CollectRequest.php' \
 		> /usr/local/etc/php/conf.d/cacti-request-coverage.ini; \
 	fi
+
+# Optional instrumentation for the disposable test environment.
+ARG CACTI_TEST_COVERAGE=0
+RUN if [ "$CACTI_TEST_COVERAGE" = 1 ]; then \
+        pecl install xdebug-3.5.3 \
+        && docker-php-ext-enable xdebug \
+        && printf '%s\n' 'xdebug.mode=coverage' 'auto_prepend_file=/var/www/html/tests/Helpers/RequestCoverage.php' > /usr/local/etc/php/conf.d/cacti-test-coverage.ini \
+        && install -d -o www-data -g www-data -m 0750 /tmp/cacti-pr-coverage; \
+    fi
 
 EXPOSE 80
 
@@ -95,14 +104,14 @@ CMD ["apache2-foreground"]
 
 # Build managed assets inside the image; do not copy generated package source
 # into the repository just to run a profile from a clean checkout.
-FROM node:22-bookworm-slim AS profile-assets
+FROM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS profile-assets
 WORKDIR /assets
 COPY package.json package-lock.json ./
 COPY build/ build/
 RUN npm ci
 
 # Cache the extension independently of source changes.
-FROM php:8.3-apache AS profiler-extension
+FROM php:8.6-apache@sha256:17e914da4f48db2a395f3a9e69206cd311b2d8dfdebc802477a31a69a246ecff AS profiler-extension
 RUN pecl install xdebug-3.5.3 \
 	&& docker-php-ext-enable xdebug
 

@@ -1,0 +1,414 @@
+/* Copyright (C) 2004-2026 The Cacti Group. GPL-2.0-or-later. */
+'use strict';
+
+/*
+ * Issue #9298: runs the develop theme scripts in Chromium with the real jQuery
+ * and checks what they do to the page. The scripts are served from their
+ * checked-in paths, so coverage maps back to the files.
+ */
+
+const { test, expect } = require('@playwright/test');
+const fs = require('node:fs');
+const path = require('node:path');
+const root = path.resolve(__dirname, '../../..');
+require('./fixture-coverage').collectCoverage(test);
+
+const origin = 'http://cacti-theme.test';
+
+// Strings and helpers that Cacti's page header defines before a theme script runs.
+const pageGlobals = {
+	urlPath: '/cacti/',
+	cactiHome: 'Cacti Home', cactiProjectPage: 'Cacti Project Page', cactiCommunityForum: 'User Community',
+	cactiDocumentation: 'Documentation', reportABug: 'Report a bug', aboutCacti: 'About Cacti',
+	treeView: 'Tree', listView: 'List', previewView: 'Preview', searchFilter: 'Search', searchRFilter: 'Search Regex',
+	cactiGeneral: 'General', justCacti: 'Cacti', cactiSpine: 'Spine', cactiRRDProxy: 'RRDProxy',
+	cactiContributeTo: 'Contribute', cactiDevHelp: 'Develop', cactiDonate: 'Donate', cactiTranslate: 'Translate',
+	cactiProfile: 'Profile', editProfile: 'Edit Profile', changePassword: 'Change Password', logout: 'Logout',
+	noFileSelected: 'No file selected', cactiAction: 'edit',
+};
+
+async function openPage(page, body) {
+	await page.route(`${origin}/**`, route => {
+		// The page is served from /cacti/, as urlPath says; files resolve below the repository root.
+		const file = new URL(route.request().url()).pathname.slice(1).replace(/^cacti\//, '');
+		if (file.endsWith('.php')) {
+			return route.fulfill({ contentType: 'text/html', body: `<!DOCTYPE html><html><body>${body}</body></html>` });
+		}
+		const full = path.resolve(root, file);
+		if (!full.startsWith(root + path.sep) || !fs.existsSync(full)) return route.fulfill({ status: 404, body: '' });
+		return route.fulfill({ path: full, contentType: file.endsWith('.js') ? 'text/javascript' : undefined });
+	});
+	await page.goto(`${origin}/cacti/host.php?action=edit&id=1`);
+	await page.evaluate(globals => {
+		window.errors = [];
+		window.addEventListener('error', event => window.errors.push(event.message));
+		Object.assign(window, globals);
+		const store = { get() { return null; }, set() {}, isSet() { return false; }, remove() {} };
+		window.Storages = { localStorage: store, sessionStorage: store, cookieStorage: store };
+	}, pageGlobals);
+	await page.addScriptTag({ url: `${origin}/include/js/jquery.js` });
+	await page.evaluate(() => {
+		// jQuery UI and Cacti's layout.js helpers are not loaded; the theme scripts only call them.
+		for (const name of ['button', 'controlgroup', 'draggable', 'menu', 'selectmenu', 'tooltip', 'rebind']) {
+			$.fn[name] = function () { return this; };
+		}
+	});
+}
+
+async function loadScript(page, file) {
+	await page.addScriptTag({ url: `${origin}/${file}` });
+}
+
+// The classic themes share one themeReady(); each fixed a part of it.
+const classicThemes = {
+	cacti: { bottom: true, logoSize: '20px', helpLinks: true },
+	deepness: { bottom: true, logoSize: '20px', helpLinks: true },
+	paw: { bottom: true, logoSize: '20px', helpLinks: true },
+	raspberry: { bottom: true, logoSize: '20px' },
+	'paper-plane': { logoIcons: 'ti ti-send' },
+	// the color dropdown icon comes from the shared dropcolor widget in layout.js, not the theme
+	dark: {},
+};
+
+for (const [theme, expected] of Object.entries(classicThemes)) {
+	test(`${theme} themeReady builds the page bottom, logo and help menu`, async ({ page }) => {
+		await openPage(page, '<div id="cactiContent"></div><div class="cactiLoginLogo"></div><div class="cactiLogoutLogo"></div>' +
+			'<div class="maintabs"><nav><ul></ul></nav></div>' +
+			'<select class="colordropdown" id="color_id"><option value="1">None</option><option value="2" data-color="FF0000">Red</option></select><span id="color_id-button"></span>');
+		await loadScript(page, `include/themes/${theme}/main.js`);
+		const result = await page.evaluate(() => {
+			// Navigation helpers from layout.js, not under test here.
+			window.setMenuVisibility = () => {};
+			window.setNavigationScroll = () => {};
+			window.ajaxAnchors = () => {};
+			window.keepWindowSize = () => {};
+			themeReady();
+			$('#color_id').val('2').trigger('change');
+			const bottom = $('#cactiPageBottom');
+			const icon = $('#color_id-button .color-icon')[0];
+			return {
+				errors: window.errors,
+				bottom: bottom.length === 1 && bottom.prev().is('#cactiContent') && bottom.children().length === 0,
+				logoSize: $('.cactiLoginLogo')[0].style.fontSize,
+				logoIcons: $('.cactiLoginLogo i').attr('class'),
+				logoutIcons: $('.cactiLogoutLogo i').attr('class'),
+				helpLinks: $('#submenu-user-help a[href^="https:"]').map((index, link) => `${link.target}|${link.rel}`).get(),
+				colorIcon: icon ? [icon.style.backgroundColor, icon.style.width, icon.style.height] : null,
+			};
+		});
+
+		expect(result.errors).toEqual([]);
+		if (expected.bottom) expect(result.bottom).toBe(true);
+		if (expected.logoSize) expect(result.logoSize).toBe(expected.logoSize);
+		if (expected.logoIcons) {
+			expect(result.logoIcons).toEqual(expected.logoIcons);
+			expect(result.logoutIcons).toEqual(expected.logoIcons);
+		}
+		if (expected.helpLinks) {
+			expect(result.helpLinks.length).toBeGreaterThan(0);
+			expect(new Set(result.helpLinks)).toEqual(new Set(['_blank|noopener']));
+		}
+		if (expected.colorIcon) expect(result.colorIcon).toEqual(['rgb(255, 0, 0)', '16px', '16px']);
+	});
+}
+
+// Midwinter: the theme script and its box configuration.
+async function openMidwinter(page, body, { config = true } = {}) {
+	await openPage(page, body);
+	if (!config) {
+		// main.js fetches config.js and evaluates the text, which records no coverage for the file.
+		await page.route(`${origin}/cacti/include/themes/midwinter/config.js`, route => route.fulfill({ contentType: 'text/javascript', body: '' }));
+	}
+	await page.evaluate(() => {
+		window.midwinter = { navigationBox: { _escape: value => String(value) } };
+	});
+	await loadScript(page, 'include/js/lzjs.js');
+	await loadScript(page, 'include/themes/midwinter/main.js');
+	await page.evaluate(() => {
+		window.navigated = [];
+		window.colorModes = [];
+		window.midWinterNavigation = element => window.navigated.push(element.attr('href'));
+		window.checkThemeColorSetup = mode => window.colorModes.push(mode);
+		window.getPresentHTTPError = () => {};
+		window.setNavigationScroll = () => {};
+	});
+}
+
+test('midwinter config gives every navigation button a box to open', async ({ page }) => {
+	await openMidwinter(page, '<span class="loggedInAs">admin</span>', { config: false });
+	await loadScript(page, 'include/themes/midwinter/config.js');
+	const missing = await page.evaluate(() => {
+		const boxes = new Set(uiConfig.boxes.map(box => box.helper || (box.overrides && box.overrides.helper) || box.type));
+		// Buttons for actions rather than boxes.
+		const actions = new Set(['logout', 'toggleColorMode', 'kioskMode', 'fullscreen', 'displayFilterOptions', 'displayOptions']);
+		return uiConfig.buttons.map(button => button.helper).filter(helper => !boxes.has(helper) && !actions.has(helper));
+	});
+	expect(missing).toEqual([]);
+});
+
+test('midwinter finds the navigation entry for the page, or none, without a selector error', async ({ page }) => {
+	await openMidwinter(page, '<div class="mdw-ConsoleNavigationBox"><a href="/cacti/host.php?action=edit&amp;id=1">Device</a><a href="/cacti/graphs.php">Graphs</a></div>');
+	const result = await page.evaluate(() => {
+		const runs = [];
+		const attempt = () => {
+			window.navigated = [];
+			try {
+				updateNavigation();
+				runs.push(window.navigated);
+			} catch (error) {
+				runs.push(String(error));
+			}
+		};
+		attempt();
+		history.replaceState(null, '', '/cacti/graphs.php?action=list');
+		attempt();
+		history.replaceState(null, '', '/cacti/sites.php');
+		attempt();
+		return runs;
+	});
+	expect(result).toEqual([['/cacti/host.php?action=edit&id=1'], ['/cacti/graphs.php'], []]);
+});
+
+test('midwinter hotkeys fire on the page and not while typing in a field', async ({ page }) => {
+	await openMidwinter(page, '<button id="tree" data-hotkey="ALT+SHIFT+3">Tree</button><input id="name" type="text">');
+	await page.evaluate(() => {
+		window.clicks = 0;
+		$('#tree').on('click', () => window.clicks++);
+		mdw.actions.initHotKeys();
+	});
+	await page.keyboard.press('Alt+Shift+Digit3');
+	await page.locator('#name').focus();
+	await page.keyboard.press('Alt+Shift+Digit3');
+	expect(await page.evaluate(() => window.clicks)).toBe(1);
+});
+
+test('midwinter theme actions add one fullscreen listener and no resize alert', async ({ page }) => {
+	const dialogs = [];
+	page.on('dialog', dialog => { dialogs.push(dialog.type()); dialog.dismiss(); });
+	await openMidwinter(page, '<div class="graphPage"></div><div class="compact_nav_icon" data-helper="fullscreen"><i class="ti ti-maximize"></i></div>');
+	const result = await page.evaluate(() => {
+		let listeners = 0;
+		const add = document.addEventListener;
+		document.addEventListener = function (type, ...rest) {
+			if (type === 'fullscreenchange') listeners++;
+			return add.call(this, type, ...rest);
+		};
+		setupThemeActions();
+		setupThemeActions();
+		$('.graphPage').trigger('resize');
+		return listeners;
+	});
+	expect(result).toBe(1);
+	expect(dialogs).toEqual([]);
+});
+
+test('midwinter fullscreen icon follows the fullscreen state', async ({ page }) => {
+	await openMidwinter(page, '<div class="compact_nav_icon" data-helper="fullscreen"><i class="ti ti-maximize"></i></div>');
+	const icons = await page.evaluate(() => {
+		let element = document.body;
+		Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => element });
+		fullScreenChangeHandler();
+		const entered = $('.compact_nav_icon i').attr('class');
+		element = null;
+		fullScreenChangeHandler();
+		return [entered, $('.compact_nav_icon i').attr('class')];
+	});
+	expect(icons).toEqual(['ti ti-minimize', 'ti ti-maximize']);
+});
+
+test('midwinter follows the system color scheme once, and stops when automatic mode is off', async ({ page }) => {
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await openMidwinter(page, '');
+	await page.evaluate(() => { detectSystemColorSetup('on'); detectSystemColorSetup('on'); window.colorModes = []; });
+	await page.emulateMedia({ colorScheme: 'light' });
+	await expect.poll(() => page.evaluate(() => window.colorModes)).toEqual(['light']);
+	await page.evaluate(() => { detectSystemColorSetup('off'); window.colorModes = []; });
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await page.waitForTimeout(100);
+	expect(await page.evaluate(() => window.colorModes)).toEqual([]);
+});
+
+test('midwinter pop-over opens only when its container is on the page', async ({ page }) => {
+	await openMidwinter(page, '');
+	const absent = await page.evaluate(() => {
+		try {
+			preparePopOver('<div class="cactiTableTitleRow">Title</div>');
+			togglePopOver(true);
+			return 'ok';
+		} catch (error) {
+			return String(error);
+		}
+	});
+	expect(absent).toBe('ok');
+
+	await page.evaluate(() => {
+		$('body').append('<div id="mdw-GridContainer-Overlay"></div><div id="mdw-GridContainer-PopOver" class="mdw-PopOver hidden">' +
+			'<div class="mdw-PopOverTitle"></div><div class="mdw-PopOverContent"></div><div class="mdw-PopOverFooter"></div></div>');
+	});
+	const shown = await page.evaluate(() => {
+		preparePopOver('<div class="cactiTableTitleRow">Delete</div><p>Sure?</p><div class="saveRow"><button value="cancel">Cancel</button></div>');
+		const open = !$('#mdw-GridContainer-PopOver').hasClass('hidden');
+		const title = $('.mdw-PopOverTitle').text();
+		$('.mdw-PopOverFooter button[value="cancel"]').trigger('click');
+		return [open, title, $('#mdw-GridContainer-PopOver').hasClass('hidden')];
+	});
+	expect(shown).toEqual([true, 'Delete', true]);
+});
+
+test('midwinter adds one search icon to each filter however often the page is set up', async ({ page }) => {
+	await openMidwinter(page, '<div id="mdw-GridContainer-PopOver" class="hidden"></div><div id="navigation_right"></div>' +
+		'<table><tr><td><input id="filter" type="text"></td><td><input id="filterd" type="text"></td><td><input id="rfilter" type="text"></td></tr></table>');
+	await page.evaluate(() => new Promise(resolve => {
+		setupDefaultElements();
+		setTimeout(() => { setupDefaultElements(); setTimeout(resolve, 10); }, 10);
+	}));
+	const icons = await page.evaluate(() => ['filter', 'filterd', 'rfilter'].map(id => $(`#${id}`).siblings('i.filter').length));
+	expect(icons).toEqual([1, 1, 1]);
+});
+
+test('midwinter records a loaded script only after it loads', async ({ page }) => {
+	await openMidwinter(page, '');
+	await page.route(`${origin}/cacti/include/js/probe.js`, route => route.fulfill({ contentType: 'text/javascript', body: 'window.probeLoaded = true;' }));
+	await page.route(`${origin}/cacti/include/js/absent.js`, route => route.fulfill({ status: 404, body: '' }));
+	const classes = await page.evaluate(() => {
+		loadScript('Absent', 'include/js/absent.js');
+		loadScript('Probe', 'include/js/probe.js');
+		return [mdw.cache.classes.includes('Absent'), mdw.cache.classes.includes('Probe'), window.probeLoaded === true];
+	});
+	expect(classes).toEqual([false, true, true]);
+});
+
+test('midwinter help and user menus are well formed', async ({ page }) => {
+	await openMidwinter(page, '');
+	const menus = await page.evaluate(() => {
+		const content = registry.midwinter.navigationBox.content;
+		const help = $('<div>').html(content.help());
+		const user = $('<div>').html(content.user());
+		const external = help.find('a[href^="https:"]');
+		return {
+			links: external.length,
+			external: new Set(external.map((index, link) => `${link.target}|${link.rel}`).get()).size,
+			labels: help.find('ul ul a').map((index, link) => link.textContent).get(),
+			glyph: user.find('.menu_glyph')[0].getAttributeNames(),
+		};
+	});
+	expect(menus.links).toBe(11);
+	expect(menus.external).toBe(1);
+	expect(menus.labels).toEqual(['About Cacti', 'Documentation', 'Cacti Project Page', 'Cacti Home', 'Cacti', 'Documentation', 'Spine', 'RRDProxy',
+		'User Community', 'Develop', 'Donate', 'Translate']);
+	expect(menus.glyph).toEqual(['class']);
+});
+
+// Sortable headers: Cacti tables mark the sorted column with primarySort or
+// secondarySort and show Tabler carets; tablesorter tables keep the fa-sort icons.
+const sortHeader = '<table><thead><tr class="tableHeader">' +
+	'<th id="sorted" class="sortable primarySort"><div class="sortinfo"><div>Name<i class="ti ti-caret-up-filled"></i></div></div></th>' +
+	'<th id="secondary" class="sortable secondarySort"><div class="sortinfo"><div>Site<i class="ti ti-caret-down-filled"></i></div></div></th>' +
+	'<th id="unsorted" class="sortable tableHeaderColumnSelected"><div class="sortinfo"><div>Host<i class="ti ti-caret-down-filled"></i></div></div></th>' +
+	'<th id="tablesorter"><i class="fa fa-sort-down"></i></th>' +
+	'</tr></thead></table>';
+
+async function sortHeaderState(page) {
+	// The rebind stub matches layout.js: off() then on() for the same events.
+	return page.evaluate(() => {
+		$('#unsorted').trigger('mouseenter');
+		const hovered = $('#unsorted').hasClass('tableHeaderColumnHover');
+		$('#unsorted').trigger('mouseleave');
+		$('#sorted').trigger('mouseenter');
+		return {
+			sortedHover: $('#sorted').hasClass('tableHeaderColumnHover'),
+			errors: window.errors,
+			sorted: $('#sorted').hasClass('tableHeaderColumnSelected'),
+			secondary: $('#secondary').hasClass('tableHeaderColumnSelected'),
+			unsorted: $('#unsorted').hasClass('tableHeaderColumnSelected'),
+			tablesorter: $('#tablesorter').hasClass('tableHeaderColumnSelected'),
+			hovered,
+			left: $('#unsorted').hasClass('tableHeaderColumnHover'),
+		};
+	});
+}
+
+const sortExpected = { sortedHover: false, errors: [], sorted: true, secondary: true, unsorted: false, tablesorter: true, hovered: true, left: false };
+
+for (const theme of [...Object.keys(classicThemes).filter(theme => theme !== 'dark'), 'sunrise']) {
+	test(`${theme} themeReady highlights the sorted column of a Cacti table`, async ({ page }) => {
+		await openPage(page, `<div id="cactiContent">${sortHeader}</div>`);
+		await loadScript(page, `include/themes/${theme}/main.js`);
+		await page.evaluate(() => {
+			window.setMenuVisibility = () => {};
+			window.setNavigationScroll = () => {};
+			window.ajaxAnchors = () => {};
+			window.keepWindowSize = () => {};
+			window.cactiVersion = '1.3.0';
+			$.fn.rebind = function (event, handler) { return this.off(event).on(event, handler); };
+			themeReady();
+		});
+		expect(await sortHeaderState(page)).toEqual(sortExpected);
+	});
+}
+
+test('midwinter highlights the sorted column of a Cacti table', async ({ page }) => {
+	await openMidwinter(page, `<div id="mdw-GridContainer-PopOver" class="hidden"></div><div id="navigation_right"></div><div id="main">${sortHeader}</div>`);
+	await page.evaluate(() => {
+		$.fn.rebind = function (event, handler) { return this.off(event).on(event, handler); };
+		setupDefaultElements();
+	});
+	expect(await sortHeaderState(page)).toEqual(sortExpected);
+});
+
+test('midwinter zoom slider updates the zoom level without inline handlers', async ({ page }) => {
+	await openMidwinter(page, '<div id="settings"></div>');
+	const result = await page.evaluate(() => {
+		window.usePreferredColorTheme = 'Use System Color';
+		$('#settings').html(registry.midwinter.navigationBox.content.theme());
+		const slider = $('#mdw_themeFontSize');
+		const inline = ['onchange', 'oninput'].filter(name => slider[0].hasAttribute(name));
+		setupThemeActions();
+		const before = document.documentElement.getAttribute('data-zoom-level');
+		slider.val('60').trigger('input');
+		const shown = $('#mdw_themeFontSizeValue').val();
+		// Moving the slider only previews the value; releasing it applies the zoom.
+		const applied = document.documentElement.getAttribute('data-zoom-level') === before;
+		slider.val('70').trigger('change');
+		return { errors: window.errors, inline, shown, applied, zoom: document.documentElement.getAttribute('data-zoom-level') };
+	});
+	expect(result).toEqual({ errors: [], inline: [], shown: '85.0 %', applied: true, zoom: '70' });
+});
+
+test('navigation options from the theme win over a stored navigation session', async ({ page }) => {
+	await openPage(page, '<div id="mdw-Main"></div><div id="mdw-SideBarContainer"></div><div id="mdw-Windows"></div>');
+	const session = await page.evaluate(() => {
+		// A session stored by an earlier visit, before the theme limited the docks.
+		const stored = {
+			container: 'mdw-SideBarContainer',
+			dock: { enabled: true, wrapper: 'mdw-Main', top: true, left: true, right: true, bottom: true },
+			overlay: { enabled: true, left: true, right: false },
+			window: { enabled: true, wrapper: 'mdw-Windows' },
+		};
+		const data = { navigationBox: JSON.stringify(stored) };
+		window.Storages.localStorage = {
+			get: key => data[key], set: (key, value) => { data[key] = value; }, isSet: key => key in data, remove: key => { delete data[key]; },
+		};
+		return data;
+	});
+	expect(session.navigationBox).toBeTruthy();
+	await loadScript(page, 'include/js/navigationBox.js');
+	await page.evaluate(() => {
+		// jQuery UI is not loaded; the docks only call it.
+		$.fn.resizable = function () { return this; };
+	});
+	const result = await page.evaluate(() => {
+		const nav = new cactiNavigation({ dock: { top: false, bottom: false }, window: { enabled: false } });
+		return {
+			errors: window.errors,
+			dock: nav._readConfigOption('dock'),
+			window: nav._readConfigOption('window', 'enabled'),
+			overlayRight: nav._readConfigOption('overlay', 'right'),
+		};
+	});
+	expect(result.errors).toEqual([]);
+	expect(result.dock).toMatchObject({ top: false, bottom: false, left: true, right: true });
+	expect(result.window).toBe(false);
+	// Stored state the theme does not set is kept.
+	expect(result.overlayRight).toBe(false);
+});

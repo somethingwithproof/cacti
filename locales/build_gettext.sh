@@ -33,27 +33,10 @@ then
 fi
 BASE_PATH=$(dirname "$(dirname "$("$REALPATH_BIN" "$0")")")
 
-# locate xgettext for processing
-XGETTEXT_BIN=$(command -v xgettext)
-if [ $? -gt 0 ]
-then
-	echo "ERROR: Unable to locate xgettext" >&2
-	echo >&2
-	echo "Linux: Install GNU gettext" >&2
-	echo "Mac: Brew install GNU gettext" >&2
-	echo >&2
-	exit 1
-fi
-
-# Update main gettext POT file with application strings
-echo "Updating Cacti language gettext language file..."
+# Update main gettext POT file with application strings.  update-pot.sh owns
+# the extraction so that both scripts always produce the same template.
+/bin/sh "$BASE_PATH/locales/update-pot.sh" || exit 1
 cd "$BASE_PATH" || exit 1
-
-find . -maxdepth 2 -name '*.php' -print | "$XGETTEXT_BIN" --add-location=file --no-wrap --copyright-holder="The Cacti Group" --package-name="Cacti" --package-version="$(cat include/cacti_version)" --msgid-bugs-address="developers@cacti.net" -F -k__gettext -k__ -k__n:1,2 -k__x:1c,2 -k__xn:1c,2,3 -k__esc -k__esc_n:1,2 -k__esc_x:1c,2 -k__esc_xn:1c,2,3 -k__date -o locales/po/cacti.pot --files-from=-
-
-sed -i 's/FULL NAME <EMAIL@ADDRESS\>/Cacti Developers <developers@cacti.net>/g' locales/po/cacti.pot
-sed -i 's/LANGUAGE <LL@li.org>/Cacti Developers <developers@cacti.net>/g' locales/po/cacti.pot
-sed -i 's/CHARSET/UTF-8/g' locales/po/cacti.pot
 
 # Merge any changes to POT file into language files
 echo "Merging updates to language files..."

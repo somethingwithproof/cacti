@@ -106,22 +106,19 @@ function check_template_dependencies(string $export_type, int $template_id) : vo
 function check_get_author_info() : mixed {
 	if (file_exists(CACTI_PATH_PKI . '/package.info')) {
 		$info = parse_ini_file(CACTI_PATH_PKI . '/package.info', true);
-		$info = $info['info'];
 
-		return $info;
+		return $info['info'];
 	} else {
 		?>
-		<script type='text/javascript'>
-		var mixedReasonTitle = '<?php print __('Key Generation Required to Use Tool'); ?>';
-		var mixedOnPage      = '<?php print __esc('Packaging Key Information Not Found'); ?>';
+		<script type='text/javascript' <?php print CactiSecureHeaders::getNonceAttribute(); ?>>
+		var mixedReasonTitle = <?php print json_encode(__('Key Generation Required to Use Tool')); ?>;
+		var mixedOnPage      = <?php print json_encode(__('Packaging Key Information Not Found')); ?>;
 
-		sessionMessage = {
-			message: '<?php print __('In order to use this Packaging Tool, you must first run the <b><i class="deviceUp">genkey.php</i></b> script in the cli directory.  Once that is complete, you will have a public and private key used to sign your packages.'); ?>',
-			level: MESSAGE_LEVEL_MIXED
-		};
+		var mixedMessage     = <?php print json_encode(__('In order to use this Packaging Tool, you must first run the <b><i class="deviceUp">genkey.php</i></b> script in the cli directory.  Once that is complete, you will have a public and private key used to sign your packages.')); ?>;
 
+		// The page footer resets sessionMessage, so raise the notice once the page is ready.
 		$(function() {
-			displayMessages();
+			raiseMessage(mixedReasonTitle, mixedOnPage, mixedMessage, MESSAGE_LEVEL_MIXED);
 		});
 		</script>
 		<?php
@@ -220,18 +217,14 @@ function get_package_contents(string $export_type, int $export_item_id, bool $in
 
 			break;
 		case 'data_query':
-			$queries = db_fetch_assoc_prepared('SELECT sq.*
-				FROM host_template_snmp_query AS htsq
-				INNER JOIN snmp_query AS sq
-				ON sq.id = htsq.snmp_query_id
-				WHERE host_template_id = ?',
+			$queries = db_fetch_assoc_prepared('SELECT *
+				FROM snmp_query
+				WHERE id = ?',
 				[$export_item_id]);
 
-			$query_graph_templates = db_fetch_assoc_prepared('SELECT sqg.graph_template_id, sqg.name
-				FROM host_template_snmp_query AS htsq
-				INNER JOIN snmp_query_graph AS sqg
-				ON htsq.snmp_query_id = sqg.snmp_query_id
-				WHERE host_template_id = ?',
+			$query_graph_templates = db_fetch_assoc_prepared('SELECT graph_template_id, name
+				FROM snmp_query_graph
+				WHERE snmp_query_id = ?',
 				[$export_item_id]);
 
 			break;
@@ -330,7 +323,7 @@ function get_package_contents(string $export_type, int $export_item_id, bool $in
 		$output .= '<div class="flexChild" style="50%;vertical-align:top;width:24%;padding:0px 5px;">';
 		$output .= '<div class="formHeader"><div class="formHeaderText">' . __('Data Query Graph Templates') . '</div></div>';
 
-		foreach ($graph_templates as $t) {
+		foreach ($query_graph_templates as $t) {
 			$output .= '<div class="formRow"><div class="formColumnLeft nowrap">' . htmle($t['name']) . '</div></div>';
 		}
 
@@ -444,7 +437,7 @@ function process_paths(string $line, array $files, bool $raise_message) : array 
 	if (cacti_sizeof($paths['missing_paths'])) {
 		if ($raise_message) {
 			foreach ($paths['missing_paths'] as $p) {
-				raise_message('missing_' . $p['file'], __esc('A Critical Template file \'%s\' is missing.  Please locate this file before packaging', $p['file']), MESSAGE_LEVEL_ERROR);
+				raise_message('missing_' . $p['file'], __('A Critical Template file \'%s\' is missing.  Please locate this file before packaging', $p['file']), MESSAGE_LEVEL_ERROR);
 			}
 		}
 	}
@@ -463,6 +456,41 @@ function process_paths(string $line, array $files, bool $raise_message) : array 
  *
  * @return array
  */
+/**
+ * Return a private temporary directory for package assembly and import.  The
+ * directory name carries an unpredictable token and is created with mode 0700,
+ * so a local user cannot pre-create it or plant a symlink the web process would
+ * then write through.  The token is kept in the session, when one exists, so the
+ * same directory serves every step of one import or export flow.
+ *
+ * @return string The absolute directory path, without a trailing slash
+ */
+function package_private_tmpdir() : string {
+	$token = '';
+
+	if (isset($_SESSION) && is_array($_SESSION)) {
+		if (empty($_SESSION['sess_package_tmp_token'])) {
+			$_SESSION['sess_package_tmp_token'] = bin2hex(random_bytes(16));
+		}
+
+		$token = $_SESSION['sess_package_tmp_token'];
+	}
+
+	if ($token === '') {
+		$token = bin2hex(random_bytes(16));
+	}
+
+	$dir = rtrim(sys_get_temp_dir(), '/\\') . '/cacti-package-' . $token;
+
+	if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
+		cacti_log('ERROR: Unable to create private package temporary directory', false, 'IMPORT');
+	}
+
+	@chmod($dir, 0700);
+
+	return $dir;
+}
+
 function find_paths(string $input, string $type = 'cacti_xml') : array {
 	$excluded_paths = [
 		'/bin/',
@@ -497,6 +525,20 @@ function find_paths(string $input, string $type = 'cacti_xml') : array {
 		return [];
 	}
 
+	/* A package may legitimately carry only the data-query and script files that
+	 * live under scripts/ and resource/.  Confining accepted paths to those two
+	 * subtrees keeps unrelated in-tree files, such as include/config.php or the
+	 * logs, out of a signed export. */
+	$allowed_roots = [];
+
+	foreach (['scripts', 'resource'] as $root) {
+		$resolved = realpath($real_base . DIRECTORY_SEPARATOR . $root);
+
+		if ($resolved !== false) {
+			$allowed_roots[] = $resolved . DIRECTORY_SEPARATOR;
+		}
+	}
+
 	$input = htmlspecialchars_decode($input);
 	$parts = preg_split('/\s+/', $input);
 
@@ -517,9 +559,26 @@ function find_paths(string $input, string $type = 'cacti_xml') : array {
 			$base_prefix = $real_base . DIRECTORY_SEPARATOR;
 			$path_prefix = ($real_part === false ? '' : $real_part . DIRECTORY_SEPARATOR);
 
-			if ($real_part === false || strpos($path_prefix, $base_prefix) !== 0) {
+			if ($real_part === false || !str_starts_with($path_prefix, $base_prefix)) {
 				$mpaths[] = ['opath' => $opath, 'file' => $part];
 				cacti_log("WARNING: Skipping package path outside CACTI_PATH_BASE: $part", false, 'IMPORT');
+
+				continue;
+			}
+
+			$within_allowed = false;
+
+			foreach ($allowed_roots as $allowed_root) {
+				if (str_starts_with($path_prefix, $allowed_root)) {
+					$within_allowed = true;
+
+					break;
+				}
+			}
+
+			if (!$within_allowed) {
+				$mpaths[] = ['opath' => $opath, 'file' => $part];
+				cacti_log("WARNING: Skipping package path outside the scripts and resource directories: $part", false, 'IMPORT');
 
 				continue;
 			}
@@ -561,15 +620,15 @@ function package_template(string &$template, array &$info, array &$files, string
 	ini_set('memory_limit', '-1');
 	ini_set('zlib.output_compression', '0');
 
-	// establish a temp directory
-	if (CACTI_SERVER_OS == 'unix') {
-		$tmpdir = '/tmp/';
-	} else {
-		$tmpdir = getenv('TEMP');
-	}
+	// Establish a private temp directory (mode 0700, unpredictable name). The
+	// archive name below is derived from caller-supplied metadata, so a shared,
+	// predictably named temp location would let a local attacker pre-plant a
+	// symlink at the archive path and redirect the write (CWE-377/CWE-59).
+	$tmpdir = package_private_tmpdir();
 
 	// write the template to disk
-	$xmlfile = $tmpdir . '/' . clean_up_name($info['name']) . '.xml';
+	$archive_name = basename((string) clean_up_name($info['name']));
+	$xmlfile      = $tmpdir . '/' . $archive_name . '.xml';
 	file_put_contents($xmlfile, $template);
 
 	// create the package xml file
@@ -695,10 +754,15 @@ function package_template(string &$template, array &$info, array &$files, string
 			$xml .= "           <type>template</type>\n";
 		}
 
-		if (file_exists($name)) {
-			$data = file_get_contents($name);
-		} else {
-			$data = 'Not Found';
+		$data = is_readable($name) ? file_get_contents($name) : false;
+
+		// A missing dependent file would otherwise be packaged as the text 'Not Found'.
+		if ($data === false) {
+			$debug .= "ERROR: Dependent file not found: $name\n";
+
+			unlink($files['template']['file']);
+
+			return false;
 		}
 
 		openssl_sign((string) $data, $binary_signature, $private_key, OPENSSL_ALGO_SHA256);
@@ -744,11 +808,9 @@ function package_template(string &$template, array &$info, array &$files, string
 
 	$xml .= '   <signature>' . $basesig . "</signature>\n</xml>";
 
-	$name = get_item_name(grv('export_type'), grv('export_item_id'));
+	$debug .= 'NOTE: Creating compressed template xml "' . $archive_name . ".xml.gz\"\n";
 
-	$debug .= 'NOTE: Creating compressed template xml "' . clean_up_name($name) . ".xml.gz\"\n";
-
-	$f = fopen("compress.zlib://$tmpdir/" . clean_up_name($name) . '.xml.gz','wb');
+	$f = fopen("compress.zlib://$tmpdir/" . $archive_name . '.xml.gz','wb');
 
 	if (!is_resource($f)) {
 		$debug .= "ERROR: Could not open package file for writing\n";
@@ -759,7 +821,7 @@ function package_template(string &$template, array &$info, array &$files, string
 	fwrite($f, $xml, strlen($xml));
 	fclose($f);
 
-	$package_file = $tmpdir . '/' . clean_up_name($name) . '.xml.gz';
+	$package_file = $tmpdir . '/' . $archive_name . '.xml.gz';
 
 	return true;
 }
@@ -767,7 +829,7 @@ function package_template(string &$template, array &$info, array &$files, string
 function get_item_name(string $export_type, int $export_id) : string {
 	$name = 'Unknown';
 
-	$name = match ($export_type) {
+	return match ($export_type) {
 		'host_template' => db_fetch_cell_prepared('SELECT name
 			FROM host_template
 			WHERE id = ?', [$export_id]),
@@ -781,6 +843,4 @@ function get_item_name(string $export_type, int $export_id) : string {
 			[$export_id]),
 		default => $name,
 	};
-
-	return $name;
 }

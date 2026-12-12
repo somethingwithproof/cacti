@@ -23,38 +23,131 @@ run_probe() {
 	php_coverage+=("$output")
 }
 
-for fixture in ScriptSubstitutionMatrix PackageManifestMatrix PackageSaveMatrix ConstantTimeGuardMatrix GraphDrilldownMarkup; do
-	if [[ -f "tests/fixtures/Core/$fixture.php" ]]; then
-		run_probe "$fixture.php" "$fixture"
+browser_specs=()
+add_browser_spec() {
+	if [[ -f "tests/e2e/tests/$1.spec.js" ]]; then
+		browser_specs+=("tests/$1.spec.js")
 	fi
-done
-if [[ -f tests/fixtures/Core/RraContainmentMatrix.php ]]; then
-	run_probe RraContainmentMatrix.php rra-normal normal
-	run_probe RraContainmentMatrix.php rra-missing missing
+}
+
+# Each group of fixture probes and browser specs is a file in
+# pr_change_tests.d, so a change adds a file there instead of a line here.
+tools_directory=.
+if [[ "${BASH_SOURCE[0]}" == */* ]]; then
+	tools_directory=${BASH_SOURCE[0]%/*}
 fi
-if [[ -f tests/fixtures/Core/TableColumnSizing.php ]]; then
-	case_number=0
-	for request in '{}' '{"action":"go"}' '{"action":"change","tab":"devices"}' '{"action":"reset","report":"summary"}' '{"action":"edit"}'; do
-		for mode in table div; do
-			for title in '' Title; do
-				run_probe TableColumnSizing.php "table-$case_number" "$request" "$mode" "$title"
-				case_number=$((case_number + 1))
-			done
-		done
-	done
+# shellcheck source=tests/tools/probe_groups.sh
+source "$tools_directory/probe_groups.sh"
+source_probe_groups "$tools_directory/pr_change_tests.d"
+
+# Library code is exercised by Pest and the Docker request probes. Reuse the
+# 80 percent gate's suites, changed-file scope and probe dispatcher so both gates
+# measure the same evidence.
+request_raw="$coverage_dir/request-coverage"
+BASE_COMMIT="$base_commit" CACTI_TEST_COVERAGE=1 CACTI_PR_RAW_COVERAGE="${CACTI_PR_RAW_COVERAGE:-/tmp/cacti-pr-coverage}" \
+	CACTI_PR_COVERAGE_OUTPUT="$request_raw" bash tests/tools/run_request_coverage.sh
+
+clover_args=()
+if [[ -n "$(git diff --name-only "$(git merge-base "$base_commit" HEAD)" HEAD -- '*.php' ':(exclude)tests/**' ':(exclude)include/vendor/**')" ]]; then
+	"$python_binary" tests/tools/check_changed_php_coverage.py --base "$base_commit" \
+		--prepare-config tests/phpunit.xml --output-config "$coverage_dir/phpunit-changed.xml"
+	XDEBUG_MODE=coverage "$php_binary" -d memory_limit=2G include/vendor/bin/pest --configuration="$coverage_dir/phpunit-changed.xml" \
+		--testsuite=Unit,Integration --coverage-clover="$coverage_dir/pest-clover.xml"
+	clover_args=(--clover "$coverage_dir/pest-clover.xml")
+
+	# Raw Xdebug credits only the first line of a wrapped statement. Normalize the
+	# fixture and request evidence with the analyser that wrote the Clover report,
+	# which rejects a report whose source no longer matches this checkout.
+	native="$coverage_dir/native-coverage"
+	mkdir -p "$native"
+	"$python_binary" - "$native" "${php_coverage[@]}" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+root = Path.cwd().resolve()
+for name in sys.argv[2:]:
+    raw = json.loads(Path(name).read_text())
+    # Probes such as the data query suite already write request reports.
+    if isinstance(raw.get('coverage'), dict) and isinstance(raw.get('root'), str):
+        (Path(sys.argv[1]) / ('fixture-' + Path(name).name)).write_text(json.dumps(raw))
+        continue
+    coverage = {}
+    for file, data in raw.items():
+        path = Path(file)
+        lines = data.get('lines', data) if isinstance(data, dict) else {}
+        # PHP encodes a file without line evidence as an empty list.
+        if path.is_file() and path.resolve().is_relative_to(root) and '/vendor/' not in file and isinstance(lines, dict):
+            coverage[str(path.resolve())] = lines
+    hashes = {file: hashlib.sha256(Path(file).read_bytes()).hexdigest() for file in coverage}
+    report = {'root': str(root), 'coverage': coverage, 'hashes': hashes}
+    (Path(sys.argv[1]) / ('fixture-' + Path(name).name)).write_text(json.dumps(report))
+PY
+	if compgen -G "$request_raw/*.json" > /dev/null; then
+		cp "$request_raw"/*.json "$native/"
+	fi
+	"$php_binary" tests/tools/normalize_request_coverage.php "$native" "$coverage_dir/native-normalized" "$coverage_dir/pest-clover.xml"
+
+	# Rebase each container report onto this checkout, dropping evidence for any
+	# file whose source differs so it stays uninstrumented and fails closed.
+	"$python_binary" - "$coverage_dir/native-normalized" "$coverage_dir/php-coverage.json" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+root = Path.cwd().resolve()
+merged = {}
+for report_path in sorted(Path(sys.argv[1]).glob('*.json')):
+    report = json.loads(report_path.read_text())
+    prefix = report['root'].rstrip('/') + '/'
+    # PHP encodes a process that recorded no files as an empty list.
+    for file, lines in (report['coverage'] or {}).items():
+        if not file.startswith(prefix):
+            continue
+        local = (root / file[len(prefix):]).resolve()
+        if not local.is_relative_to(root) or not local.is_file():
+            continue
+        if hashlib.sha256(local.read_bytes()).hexdigest() != report['hashes'].get(file):
+            continue
+        target = merged.setdefault(str(local), {})
+        for number, hits in (lines or {}).items():
+            target[number] = max(hits, target.get(number, -2))
+Path(sys.argv[2]).write_text(json.dumps(merged))
+PY
+	php_coverage=("$coverage_dir/php-coverage.json")
 fi
 
-browser_specs=()
-for spec in graph-drilldown filter-dialog-theme table-column-widths; do
-	if [[ -f "tests/e2e/tests/$spec.spec.js" ]]; then
-		browser_specs+=("tests/$spec.spec.js")
+# Theme stylesheets, and the shared include/css sheets the theme specs install,
+# are only exercised by the theme correctness specs, which record CSS coverage
+# when CACTI_THEME_COVERAGE is set. They are slow, so they run only when the
+# change touches a theme or a stylesheet one of those specs loads.
+theme_specs=()
+for spec in develop-theme-correctness develop-theme-cleanup; do
+	if [[ -f "tests/e2e/tests/$spec.spec.ts" ]]; then
+		theme_specs+=("tests/e2e/tests/$spec.spec.ts")
 	fi
 done
+theme_coverage=0
+if (( ${#theme_specs[@]} )); then
+	while IFS= read -r changed; do
+		if [[ "$changed" == include/themes/* ]] || grep -qF "'$changed'" "${theme_specs[@]}"; then
+			theme_coverage=1
+			break
+		fi
+	done < <(git diff --name-only "$base_commit" -- include/themes include/css)
+fi
+if (( theme_coverage )); then
+	for spec in "${theme_specs[@]}"; do
+		browser_specs+=("${spec#tests/e2e/}")
+	done
+fi
 browser_args=()
 if (( ${#browser_specs[@]} )); then
-	(cd tests/e2e && npx --no-install playwright test "${browser_specs[@]}" --workers=2 --reporter=line)
+	(cd tests/e2e && CACTI_THEME_COVERAGE=$theme_coverage npx --no-install playwright test "${browser_specs[@]}" --workers=2 --reporter=line)
 	browser_args=(--browser-root tests/e2e/test-results)
 fi
 
 "$python_binary" tests/tools/test_report_changed_coverage.py
-"$python_binary" tests/tools/report_changed_coverage.py --base "$base_commit" --php-coverage "${php_coverage[@]}" "${browser_args[@]}" | tee "$coverage_dir/report.json"
+"$python_binary" tests/tools/report_changed_coverage.py --base "$base_commit" --php-coverage "${php_coverage[@]}" "${clover_args[@]}" "${browser_args[@]}" | tee "$coverage_dir/report.json"
