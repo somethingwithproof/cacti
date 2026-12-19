@@ -239,9 +239,9 @@ function user_group_copy(int $id, string $prefix = 'New Group') : bool {
 	$copied = db_execute_prepared('INSERT INTO user_auth_group
 		(name, description, graph_settings, login_opts, show_tree, show_list, show_preview,
 		policy_graphs, policy_trees, policy_hosts, policy_graph_templates, enabled)
-		SELECT ' . db_qstr($name) . ', description, graph_settings, login_opts, show_tree, show_list, show_preview,
+		SELECT ?, description, graph_settings, login_opts, show_tree, show_list, show_preview,
 		policy_graphs, policy_trees, policy_hosts, policy_graph_templates, enabled
-		FROM user_auth_group WHERE id = ?', [$id]);
+		FROM user_auth_group WHERE id = ?', [$name, $id]);
 
 	// a missing source inserts nothing, and the insert id is then not the new group's
 	$new_id = ($copied && db_affected_rows() == 1) ? (int) db_fetch_insert_id() : 0;
@@ -415,7 +415,8 @@ function form_save() : void {
 
 		// check duplicate group
 		if (cacti_sizeof(db_fetch_row_prepared('SELECT * FROM user_auth_group WHERE name = ? AND id != ?', [gnrv('name'), gnrv('id')]))) {
-			raise_message(12);
+			raise_message('group_exists', __('Group name already in use.'), MESSAGE_LEVEL_ERROR);
+			$_SESSION[SESS_ERROR_FIELDS]['name'] = 'name';
 		}
 
 		$save['id']             = gnrv('id');
@@ -726,14 +727,16 @@ function user_group_graph_perms_edit(string $tab, string $header_label) : void {
 				$rows = grv('rows');
 			}
 
-			$sql_limit = 'LIMIT ' . ($rows * (grv('page') - 1)) . ',' . $rows;
-			$sql_where = '';
+			$sql_limit  = 'LIMIT ' . ($rows * (grv('page') - 1)) . ',' . $rows;
+			$sql_where  = '';
+			$sql_params = [];
 
 			// form the 'where' clause for our main sql query
 			if (grv('filter') != '') {
 				$sql_where .= 'WHERE (
-				gtg.title_cache LIKE ' . db_qstr('%' . grv('filter') . '%') . '
+				gtg.title_cache LIKE ?
 				AND gtg.local_graph_id > 0)';
+				$sql_params[] = '%' . grv('filter') . '%';
 			} else {
 				$sql_where .= 'WHERE (gtg.local_graph_id > 0)';
 			}
@@ -743,7 +746,8 @@ function user_group_graph_perms_edit(string $tab, string $header_label) : void {
 			} elseif (grv('graph_template_id') == '0') {
 				$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' gtg.graph_template_id=0';
 			} elseif (!ierv('graph_template_id')) {
-				$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' gtg.graph_template_id=' . grv('graph_template_id');
+				$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' gtg.graph_template_id = ?';
+				$sql_params[] = grv('graph_template_id');
 			}
 
 			$policies = db_fetch_assoc_prepared("SELECT uag.id, 'group' AS type, uag.name,
@@ -777,7 +781,7 @@ function user_group_graph_perms_edit(string $tab, string $header_label) : void {
 				$sql_join   = '';
 			}
 
-			$graphs = db_fetch_assoc("SELECT gtg.local_graph_id, h.description,
+			$graphs = db_fetch_assoc_prepared("SELECT gtg.local_graph_id, h.description,
 				h.disabled, h.deleted, gt.name AS template_name,
 				gtg.title_cache, gtg.width, gtg.height, gl.snmp_index, gl.snmp_query_id, $sql_select
 				FROM graph_templates_graph AS gtg
@@ -790,9 +794,10 @@ function user_group_graph_perms_edit(string $tab, string $header_label) : void {
 				$sql_join
 				$sql_where
 				ORDER BY gtg.title_cache
-				$sql_limit");
+				$sql_limit",
+				$sql_params);
 
-			$total_rows = db_fetch_cell("SELECT COUNT(DISTINCT gl.id)
+			$total_rows = db_fetch_cell_prepared("SELECT COUNT(DISTINCT gl.id)
 				FROM graph_templates_graph AS gtg
 				INNER JOIN graph_local AS gl
 				ON gl.id = gtg.local_graph_id
@@ -800,7 +805,8 @@ function user_group_graph_perms_edit(string $tab, string $header_label) : void {
 				ON gt.id = gl.graph_template_id
 				LEFT JOIN host AS h
 				ON h.id = gl.host_id
-				$sql_where");
+				$sql_where",
+				$sql_params);
 
 			$nav = html_nav_bar('user_group_admin.php?action=edit&tab=permsg&id=' . grv('id'), MAX_DISPLAY_PAGES, grv('page'), $rows, $total_rows, 7, __('Graphs'), 'page', 'main');
 
@@ -1058,14 +1064,18 @@ function user_group_graph_perms_edit(string $tab, string $header_label) : void {
 
 			// form the 'where' clause for our main sql query
 			// form the 'where' clause for our main sql query
+			$sql_params = [grv('id')];
+
 			if (grv('filter') != '') {
-				$sql_where = 'WHERE gt.name LIKE ' . db_qstr('%' . grv('filter') . '%');
+				$sql_where    = 'WHERE gt.name LIKE ?';
+				$sql_params[] = '%' . grv('filter') . '%';
 			} else {
 				$sql_where = '';
 			}
 
 			if (grv('associated') != 'false') {
-				$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' (user_auth_group_perms.type = 4 AND user_auth_group_perms.group_id=' . grv('id', 0) . ')';
+				$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' (user_auth_group_perms.type = 4 AND user_auth_group_perms.group_id = ?)';
+				$sql_params[] = grv('id', 0);
 			}
 
 			$total_rows = db_fetch_cell_prepared("SELECT
@@ -1078,7 +1088,7 @@ function user_group_graph_perms_edit(string $tab, string $header_label) : void {
 				AND user_auth_group_perms.type = 4
 				AND user_auth_group_perms.group_id = ?
 				$sql_where",
-				[grv('id')]);
+				$sql_params);
 
 			$sql_query = "SELECT gt.id, gt.name, COUNT(DISTINCT gl.id) AS totals, user_auth_group_perms.group_id
 				FROM graph_templates AS gt
@@ -1093,7 +1103,7 @@ function user_group_graph_perms_edit(string $tab, string $header_label) : void {
 				ORDER BY name
 				LIMIT " . ($rows * (grv('page') - 1)) . ',' . $rows;
 
-			$graphs = db_fetch_assoc_prepared($sql_query, [grv('id')]);
+			$graphs = db_fetch_assoc_prepared($sql_query, $sql_params);
 
 			$nav = html_nav_bar('user_group_admin.php?action=edit&tab=permste&id=' . grv('id'), MAX_DISPLAY_PAGES, grv('page'), $rows, $total_rows, 11, __('Graph Templates'), 'page', 'main');
 
@@ -1202,32 +1212,37 @@ function user_group_graph_perms_edit(string $tab, string $header_label) : void {
 			}
 
 			// form the 'where' clause for our main sql query
+			$sql_params = [grv('id')];
+
 			if (grv('filter') != '') {
-				$sql_where = 'WHERE gt.name LIKE ' . db_qstr('%' . grv('filter') . '%');
+				$sql_where    = 'WHERE gt.name LIKE ?';
+				$sql_params[] = '%' . grv('filter') . '%';
 			} else {
 				$sql_where = '';
 			}
 
 			if (grv('associated') != 'false') {
-				$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' (user_auth_group_perms.type = 2 AND user_auth_group_perms.group_id=' . grv('id', 0) . ')';
+				$sql_where .= ($sql_where != '' ? ' AND ' : 'WHERE ') . ' (user_auth_group_perms.type = 2 AND user_auth_group_perms.group_id = ?)';
+				$sql_params[] = grv('id', 0);
 			}
 
-			$total_rows = db_fetch_cell('SELECT
+			$total_rows = db_fetch_cell_prepared("SELECT
 				COUNT(DISTINCT gt.id)
 				FROM graph_tree AS gt
 				LEFT JOIN user_auth_group_perms
-				ON (gt.id = user_auth_group_perms.item_id AND user_auth_group_perms.type = 2 AND user_auth_group_perms.group_id = ' . grv('id') . ")
-				$sql_where");
+				ON (gt.id = user_auth_group_perms.item_id AND user_auth_group_perms.type = 2 AND user_auth_group_perms.group_id = ?)
+				$sql_where",
+				$sql_params);
 
-			$sql_query = 'SELECT gt.id, gt.name, user_auth_group_perms.group_id
+			$sql_query = "SELECT gt.id, gt.name, user_auth_group_perms.group_id
 				FROM graph_tree AS gt
 				LEFT JOIN user_auth_group_perms
-				ON (gt.id = user_auth_group_perms.item_id AND user_auth_group_perms.type = 2 AND user_auth_group_perms.group_id = ' . grv('id') . ")
+				ON (gt.id = user_auth_group_perms.item_id AND user_auth_group_perms.type = 2 AND user_auth_group_perms.group_id = ?)
 				$sql_where
 				ORDER BY name
 				LIMIT " . ($rows * (grv('page') - 1)) . ',' . $rows;
 
-			$trees = db_fetch_assoc($sql_query);
+			$trees = db_fetch_assoc_prepared($sql_query, $sql_params);
 
 			$nav = html_nav_bar('user_group_admin.php?action=edit&tab=permstr&id=' . grv('id'), MAX_DISPLAY_PAGES, grv('page'), $rows, $total_rows, 11, __('Trees'), 'page', 'main');
 

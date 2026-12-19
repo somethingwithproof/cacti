@@ -21,6 +21,10 @@
 // Load Composer autoloader first
 require_once __DIR__ . '/../include/vendor/autoload.php';
 
+// A test that calls exit() or die() would otherwise end the whole run with status 0.
+require_once __DIR__ . '/Helpers/RunCompletionGuard.php';
+Cacti\Tests\Helpers\RunCompletionGuard::arm();
+
 // Load CactiStubs first - it defines PHP_TESTING and CACTI_TEST_BOOTSTRAP
 require_once __DIR__ . '/Helpers/CactiStubs.php';
 
@@ -41,3 +45,8 @@ require_once __DIR__ . '/Helpers/UnitStubs.php';
 // - Various other configuration includes
 // Uses __() from stubs above, and defines format_cacti_version via lib/functions.php
 require_once __DIR__ . '/../include/global.php';
+
+// With Composer under include/vendor, Pest searches include/tests for its bindings.
+if (class_exists(Pest\TestSuite::class, false)) {
+	require_once __DIR__ . '/Pest.php';
+}

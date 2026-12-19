@@ -6,6 +6,16 @@ on:
       - '**.php'
       - 'tests/phpunit.xml'
       - 'tests/e2e/**'
+      - 'cacti.sql'
+      - 'install/templates/**'
+      - 'resource/snmp_queries/**'
+      - 'tests/fixtures/snmp-coverage/**'
+      - '.dockerignore'
+      - 'composer.json'
+      - 'composer.lock'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'build/**'
       - 'tests/Helpers/RequestCoverage.php'
       - 'tests/tools/check_changed_php_coverage.py'
       - 'tests/tools/test_check_changed_php_coverage.py'
@@ -15,6 +25,9 @@ on:
       - 'tests/tools/run_data_query_coverage.sh'
       - 'tests/phpunit-data-query-integration.xml'
       - 'tests/tools/test_request_coverage_dispatch.py'
+      - 'tests/tools/run_discovery_request_coverage.sh'
+      - 'tests/tools/verify_discovery_coverage.py'
+      - 'tests/tools/test_verify_discovery_coverage.py'
       - '.github/workflows/pr-php-coverage.yml'
 
 permissions:
@@ -35,7 +48,7 @@ jobs:
     services:
       mariadb:
         # The data query coverage needs a disposable database; copied by ci-images.yml.
-        image: ghcr.io/cacti/ci-images/mariadb:11.4@sha256:611a2fcc5fa7c6ceb8644c6f74b25ede004ff6c3a6b38c8f8c23d3bbf6c26430
+        image: ghcr.io/cacti/ci-images/mariadb:12.3@sha256:627879448e584e4483ca080e2278c504e222324a745185b4e313a4e9a5ae3bba
         credentials:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
@@ -50,14 +63,14 @@ jobs:
           --health-timeout=5s
           --health-retries=20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22.22.2
+          node-version: '26'
       - uses: ./.github/actions/setup-php-composer
         with:
           php-version: '8.3'
@@ -74,6 +87,7 @@ jobs:
           python3 tests/tools/test_check_changed_php_coverage.py
           python3 tests/tools/test_request_coverage_dispatch.py
           XDEBUG_MODE=coverage php tests/tools/test_normalize_request_coverage.php
+          python3 tests/tools/test_verify_discovery_coverage.py
           python3 tests/tools/check_changed_php_coverage.py --base "$BASE_COMMIT" \
             --prepare-config tests/phpunit.xml --output-config phpunit-changed.xml
       - name: Exercise unit and integration contracts with statement coverage
@@ -116,7 +130,7 @@ jobs:
             --minimum 80 --json-output coverage-changed.json
       - name: Preserve coverage evidence
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: changed-php-coverage
           path: |

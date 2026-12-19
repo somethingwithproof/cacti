@@ -83,6 +83,8 @@ include/themes/custom.css
 !include/themes/raspberry/*
 !include/themes/sunrise/*
 !include/themes/midwinter/*
+!include/themes/canvas/*
+!include/themes/daybreak/*
 
 # Ignore any mac DS_Store files
 .DS_Store
@@ -101,6 +103,8 @@ include/vendor/csrf/csrf-secret.php
 
 # Ignore local developer tooling state (Claude Code, oh-my-claudecode, git worktrees, local notes)
 .claude/
+.omc/
+.worktrees/
 notepad.md
 
 # Ignore vendor folders
@@ -114,8 +118,6 @@ tests/vendor/**
 .env.*.local
 docker-compose.override.yml
 
-.claude/**
-
 # Security research artifacts (never commit)
 reproduce_ghsa_*.php
 verify_task*.php
@@ -123,9 +125,10 @@ verify_task*.php
 
 # Test/build artifacts
 /tests/composer.lock
-/tests/e2e/playwright-report/
-/tests/e2e/test-results/
-/tests/.phpunit.result.cache
+/build/infection/
+/.coverage
+/coverage-python.json
+/coverage-python-changed.json
 
 # Local autopilot/session data
 /docs/superpowers/
@@ -160,17 +163,7 @@ verify_task*.php
 /include/js/screenfull.js
 /include/js/select2.js
 
-# Local assistant sessions and isolated worktrees
-.omc/
-.worktrees/
-
-# Python tooling caches
-__pycache__/
-*.py[cod]
-
-# Generated Sonar coverage evidence
-/coverage/
-
 # Pinned first-party plugin checkouts for theme browser fixtures
 .theme-plugins/
 
+__pycache__/

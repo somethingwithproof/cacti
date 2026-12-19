@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<phpunit bootstrap="include/vendor/autoload.php" beStrictAboutOutputDuringTests="false">
+<phpunit bootstrap="tests/bootstrap-unit.php" beStrictAboutOutputDuringTests="false">
     <php>
         <ini name="error_reporting" value="-1"/>
+        <env name="CACTI_TEST_BOOTSTRAP" value="1"/>
     </php>
     <source>
         <include>
@@ -11,6 +12,9 @@
     <testsuites>
         <testsuite name="Queue">
             <file>tests/Unit/Core/Queue/QueueApiTest.php</file>
+            <file>tests/Unit/Core/Queue/QueueServiceUnitTest.php</file>
+            <file>tests/Unit/Core/Queue/QueueBusTest.php</file>
+            <file>tests/Unit/Core/Queue/QueueRetryTest.php</file>
             <file>tests/integration/QueueDatabaseTransportIntegrationTest.php</file>
         </testsuite>
     </testsuites>
