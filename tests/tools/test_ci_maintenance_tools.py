@@ -49,7 +49,7 @@ class WorkflowPolicyTests(unittest.TestCase):
             return result, output.getvalue()
 
     def test_pinned_job_and_checkout_pass(self):
-        result, output = self.validate('jobs:\n  test:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@' + 'a' * 40 + '\n        with:\n          persist-credentials: false\n      - run: |\n          set -euo pipefail\n          echo ok\n')
+        result, output = self.validate('jobs:\n  test:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@' + 'a' * 40 + ' # v1.0.0\n        with:\n          persist-credentials: false\n      - run: |\n          set -euo pipefail\n          echo ok\n')
         self.assertEqual(result, 0)
         self.assertEqual(output, 'Workflow policy checks passed.\n')
 
@@ -62,7 +62,7 @@ class WorkflowPolicyTests(unittest.TestCase):
             self.assertTrue(any(expected in message for message in messages), expected)
 
     def test_reusable_workflow_is_pinned_without_runner(self):
-        result, output = self.validate('jobs:\n  call:\n    uses: Cacti/cacti/.github/workflows/test.yml@' + 'a' * 40 + '\n')
+        result, output = self.validate('jobs:\n  call:\n    uses: Cacti/cacti/.github/workflows/test.yml@' + 'a' * 40 + ' # v1.0.0\n')
         self.assertEqual(result, 0, output)
         result, output = self.validate('jobs:\n  call:\n    uses: Cacti/cacti/.github/workflows/test.yml@main\n')
         self.assertEqual(result, 1)
@@ -180,8 +180,11 @@ class ContributorTests(unittest.TestCase):
 
     def test_alias_activity_merges_and_badges_are_idempotent(self):
         config = {'contributors': [{'login':'TheWitness', 'name':'Larry', 'contributions':['ideas']}, {'login':'absent', 'contributions':['doc']}]}
-        author = {'thewitness': {'paths': {'tests/a.php'}, 'messages': []}, 'larry adams': {'paths': {'docs/b.md'}, 'messages': ['fix XSS']}}
-        with patch.object(self.tool, 'git_log_by_author', return_value=author):
+        authors = {
+            'login': {'thewitness': [{'sha': 'a1', 'paths': {'tests/a.php'}, 'messages': []}]},
+            'name': {'larry adams': [{'sha': 'a2', 'paths': {'docs/b.md'}, 'messages': ['fix XSS']}]},
+        }
+        with patch.object(self.tool, 'FOUNDER_ALIASES', {'TheWitness': ['Larry Adams']}), patch.object(self.tool, 'load_author_activity', return_value=authors):
             self.assertTrue(self.tool.refresh_path_badges(config))
             self.assertFalse(self.tool.refresh_path_badges(config))
         self.assertEqual(config['contributors'][0]['contributions'], ['code','security','doc','test','ideas'])
@@ -210,11 +213,12 @@ class ContributorTests(unittest.TestCase):
         for changed in [False, True]:
             with tempfile.TemporaryDirectory() as tmp:
                 target = Path(tmp)/'contributors.json'
-                with patch.object(self.tool, 'CONTRIBUTORSRC', target), patch.object(self.tool, 'load_contributors', return_value={'contributors':[]}), patch.object(self.tool, 'merge_new_contributors', return_value=changed), patch.object(self.tool, 'refresh_path_badges', return_value=False) as paths, patch.object(self.tool, 'refresh_review_badges', return_value=False) as reviews, patch.object(self.tool, 'update_readme') as readme, contextlib.redirect_stdout(io.StringIO()):
+                with patch.object(self.tool, 'CONTRIBUTORSRC', target), patch.object(self.tool, 'load_contributors', return_value={'contributors':[]}), patch.object(self.tool, 'merge_new_contributors', return_value=changed), patch.object(self.tool, 'refresh_path_badges', return_value=False) as paths, patch.object(self.tool, 'refresh_review_badges', return_value=False) as reviews, patch.object(self.tool, 'update_readme', return_value=False) as readme, patch.object(self.tool, 'update_history') as history, contextlib.redirect_stdout(io.StringIO()):
                     self.assertIn(self.tool.main(), (None, 0))
                     paths.assert_called_once()
                     reviews.assert_called_once()
-                    self.assertEqual(readme.call_count, int(changed))
+                    readme.assert_called_once()
+                    self.assertEqual(history.call_count, int(changed))
                     self.assertEqual(target.exists(), changed)
         with patch.object(self.tool, 'load_contributors', side_effect=RuntimeError('failed')):
             with self.assertRaisesRegex(RuntimeError, 'failed'):

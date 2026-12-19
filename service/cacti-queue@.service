@@ -11,26 +11,47 @@
 
 [Unit]
 Description=Cacti Queue Worker (%i)
-After=network.target
-# queue_worker.php exits 1 for bad arguments and configuration, but also when
-# a message fails or the worker loop throws, so RestartPreventExitStatus=1
-# would strand workers after a transient database outage. Cap the restart
-# loop instead: 10 starts within 10 minutes leaves the unit failed.
-StartLimitIntervalSec=600
-StartLimitBurst=10
+# Start after a database server on this host when there is one. The template
+# does not pull one in, so a deliberately disabled local server stays down.
+# To have the worker start a local server, add it in a drop-in, for example:
+#   [Unit]
+#   Wants=mariadb.service
+After=network-online.target mariadb.service mysqld.service mysql.service
+Wants=network-online.target
 
 [Service]
 Type=simple
-# Run as the web server account that owns the Cacti tree, as in cactid.service.
-# RedHat variants usually use apache:apache, Debian variants www-data:www-data.
+# Match User and Group to the account that runs Cacti (apache on RHEL, www-data on Debian),
+# and the paths below to the Cacti installation. Override them with a systemd drop-in
+# (systemctl edit cacti-queue@.service) instead of editing this template; a drop-in
+# that moves Cacti must also replace ReadWritePaths (set it empty first, then list the new paths).
 User=apache
 Group=apache
 ExecStart=/usr/bin/php /var/www/html/cacti/cli/queue_worker.php --queue=%i
 Restart=always
 RestartSec=5s
+
+# The whole file system is read-only except Cacti's log and RRD directories
+# ('-' skips a directory that does not exist). Add any other directory a
+# queue handler writes to, such as Cacti's cache directory, in a drop-in.
 NoNewPrivileges=yes
 PrivateTmp=yes
-ProtectSystem=full
+ProtectSystem=strict
+ReadWritePaths=-/var/www/html/cacti/log -/var/www/html/cacti/rra
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+# MemoryDenyWriteExecute is not set: PHP's PCRE JIT (pcre.jit, on by default)
+# and an enabled opcache JIT need writable executable memory.
 
 [Install]
 WantedBy=multi-user.target

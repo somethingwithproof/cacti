@@ -569,7 +569,7 @@ $settings['general'] = [
 		'friendly_name' => __('RRDtool Version'),
 		'description'   => __('The version of RRDtool that you have installed.'),
 		'method'        => 'drop_array',
-		'default'       => '1.4.0',
+		'default'       => '1.5.0',
 		'array'         => $rrdtool_versions,
 	],
 	'enable_rrdtool_gradient_support' => [
@@ -608,7 +608,7 @@ $settings['general'] = [
 	],
 	'local_documentation' => [
 		'friendly_name' => __('Local Page Help Only'),
-		'description'   => __('By default Cacti page help is located at docs.cacti.net.  However, if your system does not have access to the Internet, you may download the documentation locally in HTML format and host it in the \'docs\' location of you Cacti server.  If you choose only to leverage the local location for page help documentation, check this checkbox.'),
+		'description'   => __('By default Cacti page help is located at www.cacti.net/docs.  However, if your system does not have access to the Internet, you may download the documentation locally in HTML format and host it in the \'docs\' location of you Cacti server.  If you choose only to leverage the local location for page help documentation, check this checkbox.'),
 		'default'       => '',
 		'method'        => 'checkbox',
 	],
@@ -675,6 +675,12 @@ $settings['general'] = [
 	'github_allow_unsafe' => [
 		'friendly_name' => __('Enable Unsafe Plugin Installs'),
 		'description'   => __('If you would like to allow the installation of Cacti Plugins from their \'develop\' branch, check this checkbox.'),
+		'method'        => 'checkbox',
+		'default'       => '',
+	],
+	'github_allow_http' => [
+		'friendly_name' => __('Allow HTTP Plugin Repository'),
+		'description'   => __('The Base API Repository URL must use HTTPS. Check this only for a lab mirror that cannot offer HTTPS; plugin archives are then fetched without transport encryption, and the Personal Access Token is not sent to it.'),
 		'method'        => 'checkbox',
 		'default'       => '',
 	],
@@ -1009,6 +1015,7 @@ $settings['snmp'] = [
 		'friendly_name' => __('Community'),
 		'description'   => __('Default SNMP read community for all new Devices.'),
 		'method'        => 'textbox',
+		'type'          => 'masked',
 		'default'       => 'public',
 		'max_length'    => '100',
 	],
@@ -1779,13 +1786,6 @@ $settings['poller'] = [
 		'max_length'    => '10',
 		'size'          => '5'
 	],
-	'poller_output_debounce' => [
-		'friendly_name' => __('Poller Output Not Empty Debouncing'),
-		'description'   => __('If you are having issues with some data sources, your Email could be flooded with \'Poller Output Not Empty\' warnings.  If this is happening, you can debounce the setting based upon this interval.'),
-		'method'        => 'drop_array',
-		'default'       => 3600,
-		'array'         => $poller_sync_intervals,
-	],
 	'reindex_header' => [
 		'friendly_name' => __('Periodic All Device Re-Index'),
 		'collapsible'   => 'true',
@@ -1895,6 +1895,20 @@ $settings['queue'] = [
 			21600 => __('%d Hours', 6),
 			43200 => __('%d Hours', 12),
 			86400 => __('%d Day', 1)
+		]
+	],
+	'queue_max_payload_bytes' => [
+		'friendly_name' => __('Maximum Message Size'),
+		'description'   => __('The largest encoded message body that producers may queue and workers will decode.'),
+		'method'        => 'drop_array',
+		'default'       => '262144',
+		'array'         => [
+			65536    => __('%d KBytes', 64),
+			262144   => __('%d KBytes', 256),
+			1048576  => __('%d MBytes', 1),
+			4194304  => __('%d MBytes', 4),
+			16777216 => __('%d MBytes', 16),
+			67108864 => __('%d MBytes', 64)
 		]
 	],
 	'queue_completed_retention_days' => [
@@ -2377,18 +2391,27 @@ $settings['authentication'] = [
 	],
 	'secpass_expireaccount' => [
 		'friendly_name' => __('Expire Inactive Accounts'),
-		'description'   => __('This is maximum number of days before inactive accounts are disabled.  The Admin account is excluded from this policy.'),
-		'method'        => 'drop_array',
+		'description'   => __('The number of days a local account may go without signing in before it is disabled, or 0 to never disable inactive accounts.  The Primary Admin, the Guest User, every user template account and the last enabled account with User Management rights are excluded from this policy.  An account that has never signed in starts its period at the next maintenance run.'),
+		'method'        => 'textbox',
 		'default'       => '0',
-		'array'         => [
-			'0'   => __('Disabled'),
-			'30'  => __('%d Days', 30),
-			'60'  => __('%d Days', 60),
-			'90'  => __('%d Days', 90),
-			'120' => __('%d Days', 120),
-			'365' => __('%d Year', 1),
-			'730' => __('%d Years', 2)
-		]
+		'max_length'    => '4',
+		'size'          => '5',
+		'constraints'   => [
+			fn (): Assert\Regex => new Assert\Regex(pattern: '/^\d+$/', message: __('must be a non-negative integer.')),
+			fn (): Assert\Range => new Assert\Range(min: 0, max: 3650, notInRangeMessage: __('must be between {{ min }} and {{ max }}.')),
+		],
+	],
+	'secpass_expirewarn' => [
+		'friendly_name' => __('Warn Before Expiring Inactive Accounts'),
+		'description'   => __('When a user signs in to an account that was within this number of days of being disabled for inactivity, warn them that unused accounts are disabled.  Use 0 to never warn.'),
+		'method'        => 'textbox',
+		'default'       => '0',
+		'max_length'    => '4',
+		'size'          => '5',
+		'constraints'   => [
+			fn (): Assert\Regex => new Assert\Regex(pattern: '/^\d+$/', message: __('must be a non-negative integer.')),
+			fn (): Assert\Range => new Assert\Range(min: 0, max: 3650, notInRangeMessage: __('must be between {{ min }} and {{ max }}.')),
+		],
 	],
 	'secpass_expirepass' => [
 		'friendly_name' => __('Expire Password'),
@@ -3125,6 +3148,15 @@ $settings['data'] = [
 			__('Local'),
 			__('RRDtool Proxy Server')
 		]
+	],
+	'rrd_additional_paths' => [
+		'friendly_name' => __('Additional RRDfile Folders'),
+		'description'   => __('Cacti creates and updates RRDfiles only in its RRA folder.  If some of your RRDfiles are stored elsewhere, for example through a symbolic link to another disk, enter each of those folders here as an absolute path, one per line.'),
+		'method'        => 'textarea',
+		'default'       => '',
+		'textarea_rows' => '4',
+		'textarea_cols' => '80',
+		'max_length'    => 2048
 	],
 	'extended_paths_header' => [
 		'friendly_name' => __('Structure RRDfile Paths'),

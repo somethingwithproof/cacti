@@ -45,7 +45,7 @@ beforeEach(function () {
 		$conn = new FakeMySQLPDO();
 
 		foreach ([
-			'CREATE TABLE user_auth (id INTEGER PRIMARY KEY, graph_settings TEXT, locked TEXT DEFAULT \'\')',
+			'CREATE TABLE user_auth (id INTEGER PRIMARY KEY, graph_settings TEXT, locked TEXT DEFAULT \'\', enabled TEXT DEFAULT \'on\')',
 			'CREATE TABLE user_auth_group (id INTEGER PRIMARY KEY, enabled TEXT, graph_settings TEXT)',
 			'CREATE TABLE user_auth_group_members (group_id INTEGER, user_id INTEGER)',
 			'CREATE TABLE settings_user (user_id INTEGER, name TEXT, value TEXT)',
@@ -199,6 +199,28 @@ test('a sign-in drops the theme and language cached before it', function () {
 		->and($_SESSION)->toBe([]);
 });
 
+test('the newtheme=1 sign-in redirect keeps the user\'s own theme, and a named theme still applies', function () {
+	group_user_settings_seed($this->conn, 9116, 'on', 'dark', [], 'selected_theme');
+
+	$request = $_REQUEST;
+
+	try {
+		// auth_login_redirect() sends newtheme=1 when the user's theme differs from the global 'modern'
+		$_SESSION             = [SESS_USER_ID => 9116, 'selected_theme' => 'modern'];
+		$_REQUEST['newtheme'] = '1';
+		cacti_apply_newtheme_request();
+		$after_sign_in = $_SESSION['selected_theme'];
+
+		$_REQUEST['newtheme'] = 'modern';
+		cacti_apply_newtheme_request();
+
+		expect($after_sign_in)->toBe('dark')
+			->and($_SESSION['selected_theme'])->toBe('modern');
+	} finally {
+		$_REQUEST = $request;
+	}
+});
+
 test('clearing the session caches also clears the cached theme and language', function () {
 	$_SESSION = [SESS_USER_ID => 9110, OPTIONS_USER => ['a' => 'b'], 'selected_theme' => 'dark', SESS_USER_LANGUAGE => 'de-DE'];
 
@@ -225,6 +247,7 @@ test('the probe applies group settings and clears the caches on every refresh pa
 		->and(json_decode(end($lines), true, 512, JSON_THROW_ON_ERROR))->toBe(['mode' => $mode, 'passed' => $passed]);
 })->with([
 	'settings'         => ['settings', 17],
+	'language-request' => ['language-request', 5],
 	'sign-in'          => ['sign-in', 8],
 	'refresh-reload'   => ['refresh-reload', 5],
 	'refresh-redirect' => ['refresh-redirect', 4],

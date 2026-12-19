@@ -6,15 +6,22 @@ name: Update stale pull request branches
 # API reports as behind its base, calls the same update-branch endpoint behind
 # the PR page's "Update branch" button, with update_method=rebase. A rebase
 # rewrites the head branch, and branch protection dismisses stale approvals
-# on push, so PRs whose review decision is APPROVED are skipped rather than
-# sent back for review. PRs with a real conflict make the API call fail; fork
-# PRs whose author hasn't enabled "Allow edits from maintainers" fail the same
-# way. Both are expected and logged, not treated as a job failure.
+# on push, so PRs with any APPROVED review are skipped rather than sent back
+# for review, even when another reviewer's request for changes keeps the
+# overall decision from reading APPROVED. Drafts are skipped too: their
+# authors are still pushing. PRs with a real conflict make the API call fail;
+# fork PRs whose author hasn't enabled "Allow edits from maintainers" fail the
+# same way. Both are expected and logged, not treated as a job failure. API
+# errors are, so the job fails when any lookup errored.
 #
-# The rebase is pushed with GITHUB_TOKEN, and GitHub does not start workflow
-# runs for events caused by that token. Checks belong to a commit, and the
-# rebase creates a new head commit, so a rebased PR shows no checks at all
-# until someone pushes to it or closes and reopens it.
+# The contributors PR is skipped because update-contributors.yml rebuilds its
+# branch from develop whenever the generated files change.
+#
+# The rebase is pushed with GITHUB_TOKEN. The pull_request runs it creates wait
+# in action_required until someone with write access approves them, and checks
+# belong to a commit, so each rebase needs a new approval. Pushing with a GitHub
+# App installation token instead would start CI; that needs an App the
+# organization has not set up yet.
 
 on:
   schedule:
@@ -39,6 +46,8 @@ jobs:
       - name: Update PRs that are behind their base branch
         env:
           GH_TOKEN: ${{ github.token }}
+          # Must match UPDATE_BRANCH in update-contributors.yml.
+          CONTRIBUTORS_BRANCH: ci/update-contributors
         run: |
           set -euo pipefail
 
@@ -76,6 +85,12 @@ jobs:
             base_ref=$(printf '%s' "$refs" | cut -f1)
             head_ref=$(printf '%s' "$refs" | cut -f2)
 
+            if [ "$head_ref" = "${GITHUB_REPOSITORY_OWNER}:${CONTRIBUTORS_BRANCH}" ]; then
+              echo "skip #$number: rebuilt by its own workflow"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
             # Count a failed compare on its own so an API error is not reported
             # as a branch that is already current.
             if ! behind=$(gh api \
@@ -92,15 +107,24 @@ jobs:
               continue
             fi
 
-            if ! review=$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" \
-                --json reviewDecision --jq '.reviewDecision'); then
-              echo "error #$number: review decision lookup failed"
+            if ! state=$(gh pr view "$number" --repo "$GITHUB_REPOSITORY" \
+                --json isDraft,reviews \
+                --jq '[.isDraft, ([.reviews[] | select(.state == "APPROVED")] | length)] | @tsv'); then
+              echo "error #$number: draft and review lookup failed"
               errored=$((errored + 1))
               continue
             fi
+            is_draft=$(printf '%s' "$state" | cut -f1)
+            approvals=$(printf '%s' "$state" | cut -f2)
 
-            if [ "$review" = "APPROVED" ]; then
-              echo "skip #$number: approved, a rebase would dismiss the approval"
+            if [ "$is_draft" = "true" ]; then
+              echo "skip #$number: draft"
+              skipped=$((skipped + 1))
+              continue
+            fi
+
+            if [ "${approvals:-0}" -gt 0 ]; then
+              echo "skip #$number: has an approval, a rebase would dismiss it"
               skipped=$((skipped + 1))
               continue
             fi
@@ -123,3 +147,7 @@ jobs:
           done
 
           echo "updated=$updated skipped=$skipped failed=$failed errored=$errored"
+          if [ "$errored" -gt 0 ]; then
+            echo "::error::$errored pull request(s) could not be checked because of API errors"
+            exit 1
+          fi
