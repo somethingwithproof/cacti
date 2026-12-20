@@ -778,7 +778,6 @@ require_once(CACTI_PATH_INCLUDE . '/domain.php');
 // loads its own classes from lib/Csrf.
 if (is_file($vendor_autoload)) {
 	require_once($vendor_autoload);
-	require_once(CACTI_PATH_LIBRARY . '/api_queue.php');
 }
 
 require_once(CACTI_PATH_INCLUDE . '/csrf.php');
