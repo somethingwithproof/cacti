@@ -5926,26 +5926,16 @@ msgid "WARNING: Cacti Page:%s for User:%s Generated a Fatal Error %d!"
 msgstr ""
 
 #: help.php
-#, php-format
-msgid "The Document page '%s' count not be reached.  The Cacti Documentation site is not reachable.  The http error was '%s'.  Consider downloading an official release to obtain the latest documentation and hosting the documentation locally."
-msgstr ""
-
-#: help.php
-msgid "Cacti GitHub Site"
-msgstr ""
-
-#: help.php
-msgid "Open a ticket at "
+msgid "Help Not Found"
 msgstr ""
 
 #: help.php
 #, php-format
-msgid "The Help File %s was not located on the Cacti Documentation Website."
+msgid "The Help page '%s' is not in the local documentation.  Download the documentation into the 'docs' folder, or uncheck 'Local Page Help Only' to use the Cacti website."
 msgstr ""
 
 #: help.php
-#, php-format
-msgid "The Document page '%s' count not be reached locally."
+msgid "This page has no Help page."
 msgstr ""
 
 #: host.php
@@ -11237,7 +11227,7 @@ msgid "Local Page Help Only"
 msgstr ""
 
 #: include/global_settings.php
-msgid "By default Cacti page help is located at docs.cacti.net.  However, if your system does not have access to the Internet, you may download the documentation locally in HTML format and host it in the 'docs' location of you Cacti server.  If you choose only to leverage the local location for page help documentation, check this checkbox."
+msgid "By default Cacti page help is located at www.cacti.net/docs.  However, if your system does not have access to the Internet, you may download the documentation locally in HTML format and host it in the 'docs' location of you Cacti server.  If you choose only to leverage the local location for page help documentation, check this checkbox."
 msgstr ""
 
 #: include/global_settings.php

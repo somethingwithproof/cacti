@@ -13,7 +13,12 @@ cases = [
     ("quick", "lib/poller.php", "if (!array_key_exists($local_data_id, $unused_cache))", "if (true)"),
 ]
 source = (ROOT / "lib/poller.php").read_text()
-if "function poller_get_unused_data_source_names(" in source:
+if "if ($template_fields === false) {" in source:
+    failure = "if ($template_fields === false) {"
+    cases[0] = ("recovery", "lib/poller.php", failure, failure + " $rrd_field_names_loaded = true;")
+if "if ($unused_sources === null)" in source:
+    cases[2] = ("quick", "lib/poller.php", "if ($unused_sources === null)", "if (true)")
+elif "function poller_get_unused_data_source_names(" in source:
     cases[2] = ("quick", "lib/poller.php", "if (!array_key_exists($local_data_id, $cache))", "if (true)")
 functions = (ROOT / "lib/functions.php").read_text()
 if "function cacti_exec(" in functions:
