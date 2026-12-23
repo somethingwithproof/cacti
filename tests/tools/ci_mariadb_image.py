@@ -25,7 +25,7 @@ IMAGE_ID = 'sha256:95efc8020f1112d18d3bc32367d7c49b137d565932d9016edf8082d7d860d
 # image store reports the index digest after a pull and the platform manifest
 # digest after a load. Each is a content address for the same pinned image.
 IDENTITIES = {IMAGE_ID, INDEX, MANIFEST}
-MIRROR = 'ghcr.io/cacti/ci-images/mariadb@' + INDEX
+REGISTRY_IMAGE = 'docker.io/library/mariadb@' + INDEX
 PLATFORM = 'linux/amd64'
 TAG = 'cacti-ci-mariadb:sha256-' + INDEX.split(':')[1]
 CACHE_KEY = 'ci-mariadb-v1-linux-amd64-' + INDEX.split(':')[1]
@@ -67,11 +67,11 @@ def prepare(cache_directory):
         docker('image', 'load', '--input', str(archive))
         source = 'cache'
     else:
-        # No mutable tag, Docker Hub fallback, or registry call on a cache hit.
-        docker('pull', '--platform', PLATFORM, MIRROR)
-        if docker('image', 'inspect', '--format={{.Id}}', MIRROR, capture=True) not in IDENTITIES:
-            raise ValueError('GHCR image does not match the pinned MariaDB config')
-        docker('image', 'tag', MIRROR, TAG)
+        # Use the original image pinned in ci-images.txt. A cache hit never contacts the registry.
+        docker('pull', '--platform', PLATFORM, REGISTRY_IMAGE)
+        if docker('image', 'inspect', '--format={{.Id}}', REGISTRY_IMAGE, capture=True) not in IDENTITIES:
+            raise ValueError('The registry image does not match the pinned MariaDB config')
+        docker('image', 'tag', REGISTRY_IMAGE, TAG)
         descriptor, temporary = tempfile.mkstemp(prefix='mariadb-', suffix='.tar', dir=cache_directory)
         os.close(descriptor)
         try:
@@ -82,7 +82,7 @@ def prepare(cache_directory):
             Path(temporary).replace(archive)
         finally:
             Path(temporary).unlink(missing_ok=True)
-        source = 'ghcr'
+        source = 'docker.io'
     # Run by the local tag: the containerd image store cannot resolve a config digest.
     if docker('image', 'inspect', '--format={{.Id}}', TAG, capture=True) not in IDENTITIES:
         raise ValueError('Pinned MariaDB image is unavailable after preparation')

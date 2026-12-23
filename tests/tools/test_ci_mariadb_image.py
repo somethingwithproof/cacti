@@ -52,16 +52,16 @@ class ImageCacheTests(unittest.TestCase):
                          ('image', 'load', '--input', str(self.cache / 'mariadb.tar')))
         self.assertFalse(any(call.args[0] == 'pull' for call in docker.call_args_list))
 
-    def test_miss_pulls_only_pinned_ghcr_and_saves_verified_archive(self):
+    def test_miss_pulls_only_pinned_source_and_saves_verified_archive(self):
         def docker(*args, **kwargs):
             if args[:2] == ('image', 'save'):
                 self.archive(args[-2])
             return self.image_id if kwargs.get('capture') else None
         with patch.object(image, 'docker', side_effect=docker) as calls:
             result = image.prepare(self.cache)
-        self.assertEqual(result['source'], 'ghcr')
+        self.assertEqual(result['source'], 'docker.io')
         self.assertEqual(calls.call_args_list[0].args,
-                         ('pull', '--platform', 'linux/amd64', image.MIRROR))
+                         ('pull', '--platform', 'linux/amd64', image.REGISTRY_IMAGE))
         save = next(call.args for call in calls.call_args_list if call.args[:2] == ('image', 'save'))
         self.assertEqual(save[2:4], ('--platform', 'linux/amd64'))
         self.assertEqual(save[-1], image.TAG)
@@ -71,15 +71,15 @@ class ImageCacheTests(unittest.TestCase):
 
     def test_containerd_store_identities_are_accepted(self):
         # The containerd image store reports the index digest for the pulled
-        # mirror and the platform manifest digest for the loaded tag.
+        # image and the platform manifest digest for the loaded tag.
         def docker(*args, **kwargs):
             if args[:2] == ('image', 'save'):
                 self.archive(args[-2])
             if not kwargs.get('capture'):
                 return None
-            return image.INDEX if args[-1] == image.MIRROR else image.MANIFEST
+            return image.INDEX if args[-1] == image.REGISTRY_IMAGE else image.MANIFEST
         with patch.object(image, 'docker', side_effect=docker):
-            self.assertEqual(image.prepare(self.cache), {'image': image.TAG, 'source': 'ghcr'})
+            self.assertEqual(image.prepare(self.cache), {'image': image.TAG, 'source': 'docker.io'})
 
     def test_wrong_cached_config_fails_before_docker_load(self):
         self.archive(self.cache / 'mariadb.tar', config=b'wrong image')
@@ -95,7 +95,7 @@ class ImageCacheTests(unittest.TestCase):
                     image.verify_archive(self.cache / 'mariadb.tar')
 
     def test_wrong_registry_config_is_not_cached(self):
-        with patch.object(image, 'docker', return_value='sha256:wrong'), self.assertRaisesRegex(ValueError, 'GHCR'):
+        with patch.object(image, 'docker', return_value='sha256:wrong'), self.assertRaisesRegex(ValueError, 'registry'):
             image.prepare(self.cache)
         self.assertEqual(list(self.cache.iterdir()), [])
 
@@ -124,7 +124,7 @@ class ImageCacheTests(unittest.TestCase):
         with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'sha256:abc\n')) as run:
             self.assertEqual(image.docker('image', 'inspect', capture=True), 'sha256:abc')
             self.assertTrue(run.call_args.kwargs['check'])
-            self.assertIsNone(image.docker('pull', image.MIRROR))
+            self.assertIsNone(image.docker('pull', image.REGISTRY_IMAGE))
 
     def test_cli_metadata_and_prepare_outputs(self):
         output = self.cache / 'output'
@@ -146,7 +146,8 @@ class PinContractTests(unittest.TestCase):
         images = Path(__file__).resolve().parents[2] / '.github' / 'ci-images.txt'
         pins = [line.split() for line in images.read_text(encoding='utf-8').splitlines()
                 if line and not line.startswith('#')]
-        self.assertIn(['docker.io/library/mariadb@' + image.INDEX, 'mariadb:12.3'], pins)
+        self.assertIn([image.REGISTRY_IMAGE, 'mariadb:12.3'], pins)
+        self.assertEqual(image.REGISTRY_IMAGE, 'docker.io/library/mariadb@' + image.INDEX)
 
 
 if __name__ == '__main__':

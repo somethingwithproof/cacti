@@ -22,13 +22,12 @@ concurrency:
 
 jobs:
   miss:
-    name: GHCR cache miss and database startup
+    name: Registry cache miss and database startup
     runs-on: ubuntu-24.04
-    # Only this job pulls from the private GHCR mirror; the hit job loads the
+    # Only this job pulls from the pinned source image; the hit job loads the
     # restored archive without registry access.
     permissions:
       contents: read
-      packages: read
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,11 +36,6 @@ jobs:
       - name: Read image pin
         id: pin
         run: python3 tests/tools/ci_mariadb_image.py metadata
-      - name: Authenticate to GHCR
-        env:
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
       - name: Prepare image without restoring a cache
         id: image
         env:
@@ -50,7 +44,7 @@ jobs:
       - name: Confirm a real registry miss path
         env:
           IMAGE_SOURCE: ${{ steps.image.outputs.source }}
-        run: test "$IMAGE_SOURCE" = ghcr
+        run: test "$IMAGE_SOURCE" = docker.io
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cacti-mariadb-image/mariadb.tar
@@ -59,9 +53,6 @@ jobs:
         env:
           DATABASE_IMAGE: ${{ steps.image.outputs.image }}
         run: bash tests/tools/verify_ci_mariadb_image.sh "$DATABASE_IMAGE"
-      - name: Remove registry credentials
-        if: always()
-        run: docker logout ghcr.io
 
   hit:
     name: Restored cache hit and database startup

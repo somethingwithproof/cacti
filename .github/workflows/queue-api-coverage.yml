@@ -44,7 +44,6 @@ jobs:
     timeout-minutes: 80
     permissions:
       contents: read
-      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -59,11 +58,7 @@ jobs:
 
     services:
       database:
-        # Copied by ci-images.yml; services pull before any step can set a mirror.
-        image: ghcr.io/cacti/ci-images/${{ matrix.database }}@sha256:${{ matrix.digest }}
-        credentials:
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        image: docker.io/library/${{ matrix.database }}@sha256:${{ matrix.digest }}
         env:
           MYSQL_DATABASE: cacti_queue_test
           MYSQL_ROOT_PASSWORD: fixture-password
