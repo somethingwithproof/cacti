@@ -290,9 +290,17 @@ function form_save() : void {
 		gfrv('item_id');
 		// ====================================================
 
+		// a stale or altered form must not overwrite the row of another parent
+		if (!ierv('item_id') && !automation_rule_item_belongs_to((int) grv('item_id'), (int) grv('id'), AUTOMATION_RULE_TYPE_GRAPH_ACTION)) {
+			cacti_redirect('automation_graph_rules.php', [
+				'action' => 'edit',
+				'id'     => grv('id'),
+			]);
+		}
+
 		$save              = [];
 		$save['id']        = CactiValidator::validateInput(grv('item_id'), 'item_id', [new Assert\NotBlank(), new Assert\Regex('/^[0-9]+$/')]);
-		$save['hash']      = get_hash_automation(grv('id_item'), 'automation_graph_rule_items');
+		$save['hash']      = get_hash_automation((int) $save['id'], 'automation_graph_rule_items');
 		$save['rule_id']   = CactiValidator::validateInput(grv('id'), 'id', [new Assert\NotBlank(), new Assert\Regex('/^[0-9]+$/')]);
 		$save['sequence']  = CactiValidator::validateInput(gnrv('sequence'), 'sequence', [new Assert\NotBlank(), new Assert\Regex('/^[0-9]+$/')]);
 		$save['operation'] = CactiValidator::validateInput(gnrv('operation'), 'operation', [new Assert\Regex('/^[-0-9]+$/')]);
@@ -345,10 +353,18 @@ function form_save() : void {
 		gfrv('item_id');
 		// ====================================================
 
+		// a stale or altered form must not overwrite the row of another parent
+		if (!ierv('item_id') && !automation_rule_item_belongs_to((int) grv('item_id'), (int) grv('id'), AUTOMATION_RULE_TYPE_GRAPH_MATCH)) {
+			cacti_redirect('automation_graph_rules.php', [
+				'action' => 'edit',
+				'id'     => grv('id'),
+			]);
+		}
+
 		$save = [];
 
 		$save['id']        = CactiValidator::validateInput(grv('item_id'), 'item_id', [new Assert\NotBlank(), new Assert\Regex('/^[0-9]+$/')]);
-		$save['hash']      = get_hash_automation(grv('item_idid'), 'automation_match_rule_items');
+		$save['hash']      = get_hash_automation((int) $save['id'], 'automation_match_rule_items');
 		$save['rule_id']   = CactiValidator::validateInput(grv('id'), 'id', [new Assert\NotBlank(), new Assert\Regex('/^[0-9]+$/')]);
 		$save['rule_type'] = AUTOMATION_RULE_TYPE_GRAPH_MATCH;
 		$save['sequence']  = CactiValidator::validateInput(gnrv('sequence'), 'sequence', [new Assert\NotBlank(), new Assert\Regex('/^[0-9]+$/')]);
@@ -519,7 +535,8 @@ function automation_graph_rules_form_actions() : void {
 							'method'  => 'textbox',
 							'title'   => __('Title Format'),
 							'default' => '<rule_name> (1)',
-							'width'   => 25
+							'width'   => 255,
+							'size'    => 30
 						]
 					]
 				]
@@ -537,6 +554,10 @@ function automation_graph_rules_item_movedown() : void {
 	gfrv('rule_type');
 	// ====================================================
 
+	if (!automation_rule_item_belongs_to((int) grv('item_id'), (int) grv('id'), (int) grv('rule_type'))) {
+		return;
+	}
+
 	if (grv('rule_type') == AUTOMATION_RULE_TYPE_GRAPH_MATCH) {
 		move_item_down('automation_match_rule_items', grv('item_id'), 'rule_id=' . grv('id') . ' AND rule_type=' . grv('rule_type'));
 	} elseif (grv('rule_type') == AUTOMATION_RULE_TYPE_GRAPH_ACTION) {
@@ -551,6 +572,10 @@ function automation_graph_rules_item_moveup() : void {
 	gfrv('rule_type');
 	// ====================================================
 
+	if (!automation_rule_item_belongs_to((int) grv('item_id'), (int) grv('id'), (int) grv('rule_type'))) {
+		return;
+	}
+
 	if (grv('rule_type') == AUTOMATION_RULE_TYPE_GRAPH_MATCH) {
 		move_item_up('automation_match_rule_items', grv('item_id'), 'rule_id=' . grv('id') . ' AND rule_type=' . grv('rule_type'));
 	} elseif (grv('rule_type') == AUTOMATION_RULE_TYPE_GRAPH_ACTION) {
@@ -562,7 +587,12 @@ function automation_graph_rules_item_remove() : void {
 	// ================= input validation =================
 	gfrv('item_id');
 	gfrv('rule_type');
+	gfrv('id');
 	// ====================================================
+
+	if (!automation_rule_item_belongs_to((int) grv('item_id'), (int) grv('id'), (int) grv('rule_type'))) {
+		return;
+	}
 
 	if (grv('rule_type') == AUTOMATION_RULE_TYPE_GRAPH_MATCH) {
 		db_execute_prepared('DELETE FROM automation_match_rule_items WHERE id = ?', [grv('item_id')]);

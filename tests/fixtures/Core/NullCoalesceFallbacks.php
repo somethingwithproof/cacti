@@ -482,15 +482,18 @@ if ($mode === 'pages') {
 	$typed                       = ['color_id' => '5', 'color2_id' => '6', 'alpha' => 'AA', 'alpha2' => 'BB', 'graph_type_id' => '4', 'consolidation_function_id' => '1', 'text_format' => 'Inbound', 'hard_return' => 'on'];
 	$legend                      = ['color_id' => '0', 'color2_id' => '0', 'alpha' => '0', 'alpha2' => '0', 'graph_type_id' => '9', 'consolidation_function_id' => '3', 'text_format' => 'Max:', 'hard_return' => 'on'];
 
+	// the posted item belongs to the graph or template, which is template 6
+	$stored = ['template_row_belongs_to' => true, 'db_fetch_row_prepared' => ['graph_template_id' => 6, 'local_graph_template_item_id' => 0]];
+
 	foreach (['graphs.php', 'graph_templates.php'] as $file) {
 		load($file, 'form_save');
-		run('form_save', $item);
+		run('form_save', $item, $stored);
 		check(count(calls('sql_save')) === 1 && $saved(0) === $typed, $file . ' saves a typed item from the request');
-		run('form_save', ['graph_type_id' => '10', 'hard_return' => ''] + $item);
+		run('form_save', ['graph_type_id' => '10', 'hard_return' => ''] + $item, $stored);
 		check(count(calls('sql_save')) === 3 && $saved(2) === $legend, $file . ' saves the legend preset items');
 	}
 	check(calls('sql_save')[0][0]['gradheight'] === '0' && calls('sql_save')[0][0]['legend'] === '', 'template legend items keep their preset gradient and legend');
-	run('form_save', $item);
+	run('form_save', $item, $stored);
 	check(calls('sql_save')[0][0]['gradheight'] === '50' && calls('sql_save')[0][0]['legend'] === 'In', 'template items take the gradient and legend from the request');
 
 	// The SNMPv3 credential cache skips rows without a username.
@@ -534,7 +537,8 @@ if ($mode === 'pages') {
 	check(calls('aggregate_graph_items_save')[0][0] === [['aggregate_graph_id' => 9, 'graph_templates_item_id' => 100, 'color_template' => 4, 'item_skip' => '', 'item_total' => '', 'sequence' => 1], ['aggregate_graph_id' => 9, 'graph_templates_item_id' => 101, 'color_template' => 0, 'item_skip' => '', 'item_total' => '', 'sequence' => 2]], 'aggregate graph items keep their color template or 0');
 
 	load('aggregate_templates.php', 'aggregate_form_save');
-	run('aggregate_form_save', ['save_component_template' => '1', 'name' => 'Totals', 'graph_template_id_prev' => '6', 'graph_type' => '1'], ['sql_save' => 8, 'array_rekey' => $template_items, 'aggregate_validate_graph_params' => [], 'push_out_aggregates' => true]);
+	$automation = ['automation_enabled' => '', 'automation_pattern' => '', 'automation_title' => '|host_description| - |aggregate_template_name|', 'automation_host_template_id' => 0, 'automation_max_members' => 1000];
+	run('aggregate_form_save', ['save_component_template' => '1', 'name' => 'Totals', 'graph_template_id_prev' => '6', 'graph_type' => '1'], ['sql_save' => 8, 'array_rekey' => $template_items, 'aggregate_validate_graph_params' => [], 'push_out_aggregates' => true, 'automation_aggregate_settings' => $automation]);
 	check(calls('aggregate_graph_items_save')[0][0] === [['aggregate_template_id' => 8, 'graph_templates_item_id' => 100, 'color_template' => 4, 'item_skip' => '', 'item_total' => '', 'sequence' => 1], ['aggregate_template_id' => 8, 'graph_templates_item_id' => 101, 'color_template' => 0, 'item_skip' => '', 'item_total' => '', 'sequence' => 0]] && location() === 'Location: aggregate_templates.php?action=edit&id=8', 'aggregate template items keep their color template and sequence or 0');
 
 	// A color template save returns to the saved template, or to the requested one when the save is refused.

@@ -349,7 +349,8 @@ function form_actions() : void {
 								'method'  => 'textbox',
 								'title'   => __('Title Format'),
 								'default' => '<template_title> (1)',
-								'width'   => 25
+								'width'   => 255,
+								'size'    => 30
 							]
 						]
 					],
@@ -1353,6 +1354,8 @@ function draw_archive_filter(bool $render = false) : void {
 function device_archives() : void {
 	global $actions, $item_rows, $device_classes;
 
+	require_once(CACTI_PATH_LIBRARY . '/CactiUnits.php');
+
 	draw_archive_filter(true);
 
 	if (grv('rows') == '-1') {
@@ -1529,7 +1532,7 @@ function device_archives() : void {
 
 			form_selectable_cell($a['id'], $a['id'], '', 'right');
 
-			form_selectable_cell(number_format_i18n($a['size'], 2, 1000), $a['id'], '', 'right');
+			form_selectable_ecell(CactiUnits::format($a['size'], 'B', 2, 'SI'), $a['id'], '', 'right');
 			form_selectable_cell($a['archive_date'], $a['id'], '', 'right');
 
 			form_checkbox_cell($a['name'], $a['id']);

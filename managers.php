@@ -293,7 +293,8 @@ function create_manager_notification_filter() : array {
 	global $item_rows;
 
 	$mibs = array_rekey(
-		db_fetch_assoc("SELECT 'any' AS id, '" . __esc('Any') . "' AS name UNION SELECT DISTINCT mib AS id, mib AS name FROM snmpagent_cache"),
+		db_fetch_assoc_prepared("SELECT 'any' AS id, ? AS name UNION SELECT DISTINCT mib AS id, mib AS name FROM snmpagent_cache",
+			[__('Any')]),
 		'id', 'name'
 	);
 
@@ -732,10 +733,12 @@ function form_save() : void {
 
 			if ($save['snmp_version'] == 3 && ($save['snmp_password'] != gnrv('snmp_password_confirm'))) {
 				raise_message(4);
+				$_SESSION[SESS_ERROR_FIELDS]['snmp_password'] = 'snmp_password';
 			}
 
 			if ($save['snmp_version'] == 3 && ($save['snmp_priv_passphrase'] != gnrv('snmp_priv_passphrase_confirm'))) {
 				raise_message(4);
+				$_SESSION[SESS_ERROR_FIELDS]['snmp_priv_passphrase'] = 'snmp_priv_passphrase';
 			}
 
 			$manager_id = 0;
@@ -761,16 +764,18 @@ function form_actions() : void {
 			$selected_items = sanitize_unserialize_selected_items(gnrv('selected_graphs_array'));
 
 			if (!empty($selected_items) && is_array($selected_items)) {
-				$selected_ids = implode(',', array_map(intval(...), $selected_items));
+				[$selected_in, $selected_params] = db_in_params($selected_items);
 
-				if (gnrv('drp_action') == '1') { // delete
-					db_execute('DELETE FROM snmpagent_managers WHERE id IN (' . $selected_ids . ')');
-					db_execute('DELETE FROM snmpagent_managers_notifications WHERE manager_id IN (' . $selected_ids . ')');
-					db_execute('DELETE FROM snmpagent_notifications_log WHERE manager_id IN (' . $selected_ids . ')');
+				if ($selected_in === '') {
+					// nothing valid was selected
+				} elseif (gnrv('drp_action') == '1') { // delete
+					db_execute_prepared("DELETE FROM snmpagent_managers WHERE id IN ($selected_in)", $selected_params);
+					db_execute_prepared("DELETE FROM snmpagent_managers_notifications WHERE manager_id IN ($selected_in)", $selected_params);
+					db_execute_prepared("DELETE FROM snmpagent_notifications_log WHERE manager_id IN ($selected_in)", $selected_params);
 				} elseif (gnrv('drp_action') == '2') { // disable
-					db_execute("UPDATE snmpagent_managers SET disabled = 'on' WHERE id IN (" . $selected_ids . ')');
+					db_execute_prepared("UPDATE snmpagent_managers SET disabled = 'on' WHERE id IN ($selected_in)", $selected_params);
 				} elseif (gnrv('drp_action') == '3') { // enable
-					db_execute("UPDATE snmpagent_managers SET disabled = '' WHERE id IN (" . $selected_ids . ')');
+					db_execute_prepared("UPDATE snmpagent_managers SET disabled = '' WHERE id IN ($selected_in)", $selected_params);
 				}
 
 				header('Location: managers.php');

@@ -122,6 +122,39 @@ switch (grv('action')) {
 }
 
 function form_save() : void {
+	global $database_last_error;
+	global $database_sessions, $database_hostname, $database_port, $database_default;
+
+	if (isrv('save_component_data') || isrv('save_component_data_source')) {
+		// ================= input validation =================
+		gfrv('local_data_id');
+		gfrv('data_template_data_id');
+		gfrv('current_rrd');
+		gfrv('_data_template_id');
+		// ====================================================
+
+		// the data source itself, and not the form, says whether it uses a template
+		$template_id = (int) db_fetch_cell_prepared('SELECT dt.id
+			FROM data_local AS dl
+			INNER JOIN data_template AS dt
+			ON dt.id = dl.data_template_id
+			WHERE dl.id = ?',
+			[grv('local_data_id')]);
+
+		/* a stale or altered form must not overwrite the rows of a template or another data source, or add
+		 * a second row to one; the form names its data source item only while no template is in use */
+		if (((!ierv('local_data_id') || !ierv('data_template_data_id')) && !template_row_belongs_to('data_template_data', (int) grv('data_template_data_id'), (int) grv('local_data_id'), true)) ||
+			(isrv('save_component_data_source') && (int) grv('_data_template_id') !== $template_id) ||
+			($template_id === 0 && !ierv('current_rrd') && !template_row_belongs_to('data_template_rrd', (int) grv('current_rrd'), (int) grv('local_data_id'), true))) {
+			raise_message('data_source_mismatch', __('The Data Source Item no longer exists or does not belong to this Data Source.'), MESSAGE_LEVEL_ERROR);
+
+			cacti_redirect('data_sources.php', [
+				'action' => 'ds_edit',
+				'id'     => grv('local_data_id'),
+			]);
+		}
+	}
+
 	if ((isrv('save_component_data_source_new')) && (!ierv('data_template_id'))) {
 		$save['id']               = gfrv('local_data_id');
 		$save['host_id']          = gfrv('host_id');
@@ -239,6 +272,20 @@ function form_save() : void {
 		gfrv('_data_template_id');
 		// ====================================================
 
+		$template_transaction = false;
+
+		if (grv('data_template_id') != grv('_data_template_id')) {
+			/* the form saves metadata and RRD items before applying template ancestry, so
+			keep those writes together if compatibility validation or propagation fails */
+			$database_last_error  = '';
+			$template_transaction = db_begin_transaction();
+
+			if (!$template_transaction) {
+				$_SESSION[SESS_ERROR_FIELDS]['data_template_id'] = 'data_template_id';
+				raise_message(2);
+			}
+		}
+
 		$save1['id']               = gfrv('local_data_id');
 		$save1['data_template_id'] = gfrv('data_template_id');
 		$save1['host_id']          = gfrv('host_id');
@@ -322,7 +369,7 @@ function form_save() : void {
 
 						$save3['data_source_type_id'] = CactiValidator::validateInput(gnrv("data_source_type_id$name_modifier"), "data_source_type_id$name_modifier", [new Assert\Regex('/^[0-9]+$/')], 3);
 
-						$save3['data_source_name'] = CactiValidator::validateInput(gnrv("data_source_name$name_modifier"), "data_source_name$name_modifier", [new Assert\Regex('/^[a-zA-Z0-9_-]{1,19}$/')], 3);
+						$save3['data_source_name'] = CactiValidator::validateInput(gnrv("data_source_name$name_modifier"), "data_source_name$name_modifier", [new Assert\Regex('/^[a-zA-Z0-9_-]{1,19}\z/')], 3);
 
 						$save3['data_input_field_id'] = CactiValidator::validateInput((isrv("data_input_field_id$name_modifier") ? gnrv("data_input_field_id$name_modifier") : '0'), "data_input_field_id$name_modifier", [], 3);
 
@@ -353,11 +400,42 @@ function form_save() : void {
 		if (is_error_message() == false) {
 			if (grv('data_template_id') != grv('_data_template_id')) {
 				// update all necessary template information
-				change_data_template($local_data_id, grv('data_template_id'));
+				if (!change_data_template($local_data_id, grv('data_template_id'))) {
+					$_SESSION[SESS_ERROR_FIELDS]['data_template_id'] = 'data_template_id';
+					raise_message(2);
+				}
 			} elseif (!ierv('data_template_id')) {
 				update_data_source_data_query_cache($local_data_id);
 			}
+		}
 
+		if ($template_transaction) {
+			// a failed write may surface only through the last database error
+			$template_failed = ($database_last_error != '');
+
+			if (is_error_message()) {
+				$template_failed = true;
+			}
+
+			// a rolled back save must not also report success
+			if ($template_failed) {
+				db_rollback_transaction();
+				unset($_SESSION[SESS_MESSAGES][1]);
+				$_SESSION[SESS_ERROR_FIELDS]['data_template_id'] = 'data_template_id';
+				raise_message(2);
+			} elseif (!db_commit_transaction()) {
+				$db_conn = $database_sessions["$database_hostname:$database_port:$database_default"] ?? false;
+
+				if ($db_conn instanceof PDO && $db_conn->inTransaction()) {
+					db_rollback_transaction($db_conn);
+				}
+				unset($_SESSION[SESS_MESSAGES][1]);
+				$_SESSION[SESS_ERROR_FIELDS]['data_template_id'] = 'data_template_id';
+				raise_message(2);
+			}
+		}
+
+		if (is_error_message() == false) {
 			if (grv('host_id') != grv('_host_id')) {
 				// push out all necessary host information
 				push_out_host(grv('host_id'), $local_data_id);
@@ -436,27 +514,38 @@ function form_actions() : void {
 							FROM data_template_rrd
 							WHERE ' . array_to_sql_or($selected_items, 'local_data_id')), 'id', 'id');
 
-						$poller_ids = db_fetch_assoc('SELECT DISTINCT poller_id
-							FROM host AS h
-							INNER JOIN data_local AS dl
-							ON dl.host_id=h.id
-							WHERE poller_id > 1
-							AND id IN (' . implode(', ', $selected_items) . ')');
+						[$selected_in, $selected_params] = db_in_params($selected_items);
+
+						if ($selected_in !== '') {
+							$poller_ids = db_fetch_assoc_prepared("SELECT DISTINCT poller_id
+								FROM host AS h
+								INNER JOIN data_local AS dl
+								ON dl.host_id=h.id
+								WHERE poller_id > 1
+								AND id IN ($selected_in)",
+								$selected_params);
+						} else {
+							$poller_ids = [];
+						}
 
 						api_plugin_hook_function('graph_items_remove', $data_template_rrds);
 
 						// loop through each data source item
 						if (cacti_sizeof($data_template_rrds) > 0) {
-							db_execute('DELETE FROM graph_templates_item
-								WHERE task_item_id IN (' . implode(',', $data_template_rrds) . ')
-								AND local_graph_id > 0');
+							[$rrds_in, $rrds_params] = db_in_params($data_template_rrds);
+
+							db_execute_prepared("DELETE FROM graph_templates_item
+								WHERE task_item_id IN ($rrds_in)
+								AND local_graph_id > 0",
+								$rrds_params);
 
 							if (cacti_sizeof($poller_ids)) {
 								foreach ($poller_ids as $poller_id) {
 									if (($rcnn_id = poller_push_to_remote_db_connect($poller_id, true)) !== false) {
-										db_execute('DELETE FROM graph_templates_item
-											WHERE task_item_id IN (' . implode(',', $data_template_rrds) . ')
-											AND local_graph_id > 0', true, $rcnn_id);
+										db_execute_prepared("DELETE FROM graph_templates_item
+											WHERE task_item_id IN ($rrds_in)
+											AND local_graph_id > 0",
+											$rrds_params, true, $rcnn_id);
 									}
 								}
 							}
@@ -884,7 +973,17 @@ function data_edit(bool $incform = true) : void {
 function ds_rrd_remove() : void {
 	// ================= input validation =================
 	gfrv('id');
+	gfrv('local_data_id');
 	// ====================================================
+
+	if (!template_row_belongs_to('data_template_rrd', (int) grv('id'), (int) grv('local_data_id'), true)) {
+		raise_message('data_source_mismatch', __('The Data Source Item no longer exists or does not belong to this Data Source.'), MESSAGE_LEVEL_ERROR);
+
+		cacti_redirect('data_sources.php', [
+			'action' => 'ds_edit',
+			'id'     => grv('local_data_id'),
+		]);
+	}
 
 	db_execute_prepared('DELETE FROM data_template_rrd
 		WHERE id = ?',
@@ -902,6 +1001,14 @@ function ds_rrd_add() : void {
 	// ================= input validation =================
 	gfrv('id');
 	// ====================================================
+
+	if (!db_fetch_cell_prepared('SELECT COUNT(*) FROM data_local WHERE id = ?', [grv('id')])) {
+		raise_message('data_source_missing', __('The Data Source no longer exists.'), MESSAGE_LEVEL_ERROR);
+
+		header('Location: data_sources.php');
+
+		return;
+	}
 
 	db_execute_prepared("INSERT INTO data_template_rrd
 		(local_data_id, rrd_maximum, rrd_minimum, rrd_heartbeat, data_source_type_id, data_source_name)
@@ -990,7 +1097,7 @@ function ds_repair() : void {
 
 	$path = get_data_source_path($id, true);
 
-	if (!is_writeable($path)) {
+	if (!rrd_path_is_writable_location($path, 'DSDEBUG') || !is_writeable($path)) {
 		raise_message('ds_repair', __('The RRDfile is not writable by the web server.  Run the suggested commands from the command line instead.'), MESSAGE_LEVEL_ERROR);
 		header('Location: data_sources.php?action=ds_edit&id=' . $id);
 

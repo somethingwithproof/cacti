@@ -138,12 +138,18 @@ class spikekill {
 			$this->absmax = $absmax;
 		}
 
-		$this->dmethod   = read_config_option('spikekill_method', true);
-		$this->davgnan   = read_config_option('spikekill_avgnan', true);
-		$this->ddsfilter = read_config_option('spikekill_dsfilter', true);
-		$this->dnumspike = intval(read_config_option('spikekill_number', true));
-		$this->dstddev   = intval(read_config_option('spikekill_deviations', true));
-		$this->dabsmax   = intval(read_config_option('spikekill_absmax', true));
+		// Typed Settings API (lib/config_api.php). Each accessor builds on
+		// read_config_option(), so the $force re-read and caching are identical;
+		// the defaults below match include/global_settings.php, and the coercion
+		// matches the previous inline intval()/string reads for every value these
+		// drop_array/textbox settings can hold. spikekill_method stores a numeric
+		// SPIKE_METHOD_* key and $dmethod is a typed int, so it is read as an int.
+		$this->dmethod   = cacti_setting_int('spikekill_method', 1, true);
+		$this->davgnan   = cacti_setting_enum('spikekill_avgnan', ['avg', 'nan', 'last'], 'last', true);
+		$this->ddsfilter = cacti_setting_string('spikekill_dsfilter', '', true);
+		$this->dnumspike = cacti_setting_int('spikekill_number', 5, true);
+		$this->dstddev   = cacti_setting_int('spikekill_deviations', 10, true);
+		$this->dabsmax   = cacti_setting_int('spikekill_absmax', 12500000000, true);
 	}
 
 	public function __destruct() {
@@ -158,6 +164,7 @@ class spikekill {
 		return cacti_sizeof($this->errors);
 	}
 
+	// Dynamic messages are escaped once when buffered. Only plain text reverses that escaping.
 	public function get_errors() : string {
 		$output = '';
 
@@ -167,11 +174,11 @@ class spikekill {
 			}
 		}
 
-		return $output;
+		return $this->html ? $output : htmlspecialchars_decode($output, ENT_QUOTES);
 	}
 
 	public function get_output(bool $html = true) : string {
-		return $this->strout;
+		return $this->html ? $this->strout : htmlspecialchars_decode($this->strout, ENT_QUOTES);
 	}
 
 	private function initializeSpikekill() : void {
@@ -406,6 +413,14 @@ class spikekill {
 			$bakfile       = $this->tempdir . '/' . str_replace('.rrd', '', basename($this->rrdfile)) . '.backup.' . $this->seed . '.rrd';
 		}
 
+		// The dump goes to the same folder first, and its failure would be blamed on the RRDtool path.
+		if ($this->backup && !$this->dryrun && (!is_dir($this->tempdir) || !is_writable($this->tempdir))) {
+			$this->set_error(__esc("FATAL: RRDfile Backup of '%s' to '%s' FAILED!", $this->rrdfile, $bakfile));
+			$this->set_error(__esc("FATAL: File '%s' is not writable by '%s'.", $this->tempdir, get_execution_user()));
+
+			return false;
+		}
+
 		if (!empty($this->out_start) && !$this->dryrun) {
 			$this->strout .= ($this->html ? "<p class='spikekillNote'>" : '') . __('NOTE: Removing Outliers in Range and Replacing with Last') . ($this->html ? "</p>\n" : "\n");
 		}
@@ -447,7 +462,7 @@ class spikekill {
 		// while stdout still goes to the xml file
 		$dump_output = [];
 		$dump_status = 0;
-		exec(cacti_escapeshellcmd(read_config_option('path_rrdtool')) . ' dump ' . cacti_escapeshellarg($this->rrdfile) . ' 2>&1 > ' . cacti_escapeshellarg($xmlfile), $dump_output, $dump_status);
+		exec(cacti_escapeshellarg(read_config_option('path_rrdtool')) . ' dump ' . cacti_escapeshellarg($this->rrdfile) . ' 2>&1 > ' . cacti_escapeshellarg($xmlfile), $dump_output, $dump_status);
 		$dump_output = implode("\n", $dump_output);
 
 		// read the xml file into an array
@@ -470,9 +485,14 @@ class spikekill {
 
 		// backup the rrdfile if requested
 		if ($this->backup && !$this->dryrun) {
-			if (copy($this->rrdfile, $bakfile)) {
+			if ($this->copyRRDFile($this->rrdfile, $bakfile)) {
 				$this->strout .= ($this->html ? "<p class='spikekillNote'>" : '') . __esc("NOTE: RRDfile '%s' backed up to '%s'", $this->rrdfile, $bakfile) . ($this->html ? "</p>\n" : "\n");
 			} else {
+				// Only a partial copy is disposable. A requested backup must survive cleanup.
+				if (file_exists($bakfile)) {
+					unlink($bakfile);
+				}
+
 				$this->set_error(__esc("FATAL: RRDfile Backup of '%s' to '%s' FAILED!", $this->rrdfile, $bakfile));
 
 				return false;
@@ -755,7 +775,7 @@ class spikekill {
 			if ($continue) {
 				if ($new_output != '') {
 					if ($this->writeXMLFile($new_output, $xmlfile)) {
-						if ($this->backupRRDFile($this->rrdfile)) {
+						if ($this->backup || $this->backupRRDFile($this->rrdfile)) {
 							if ($this->createRRDFileFromXML($xmlfile, $this->rrdfile)) {
 								$this->strout .= ($this->html ? "<p class='spikekillNote'>" : '') .
 									__esc('NOTE: Time:%s, Spikes Found and Remediated.  Total Spikes %s', $total, $this->total_kills) . ($this->html ? "</p>\n" : "\n");
@@ -788,8 +808,9 @@ class spikekill {
 			unlink($xmlfile);
 		}
 
-		if (file_exists($bakfile)) {
-			unlink($bakfile);
+		// The normal output is not shown after an error, so name the copy that can replace the file.
+		if ($this->backup && $this->is_error_set() && file_exists($bakfile)) {
+			$this->set_error(__esc("NOTE: RRDfile '%s' backed up to '%s'", $this->rrdfile, $bakfile));
 		}
 
 		return !$this->is_error_set();
@@ -800,18 +821,18 @@ class spikekill {
 		// execute the dump command
 		$message = "NOTE: Re-Importing '$xmlfile' to '$rrdfile'";
 		$this->strout .= ($this->html ? "<p class='spikekillNote'>" : '') .
-			($this->html ? htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') : $message) . ($this->html ? "</p>\n" : "\n");
+			htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . ($this->html ? "</p>\n" : "\n");
 
 		$response = [];
 		$status   = 0;
-		exec(cacti_escapeshellcmd(read_config_option('path_rrdtool')) . ' restore -f -r ' . cacti_escapeshellarg($xmlfile) . ' ' . cacti_escapeshellarg($rrdfile) . ' 2>&1', $response, $status);
+		exec(cacti_escapeshellarg(read_config_option('path_rrdtool')) . ' restore -f -r ' . cacti_escapeshellarg($xmlfile) . ' ' . cacti_escapeshellarg($rrdfile) . ' 2>&1', $response, $status);
 
 		if ($status !== 0) {
 			$this->set_error(__('FATAL: RRDtool Command Failed.  Please verify that the RRDtool path is valid in Settings->Paths!'));
 
 			if ($response) {
 				$message = implode("\n", $response);
-				$this->set_error($this->html ? htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') : $message);
+				$this->set_error(htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'));
 			}
 
 			return false;
@@ -839,9 +860,39 @@ class spikekill {
 
 		$message = "NOTE: Backing Up '$rrdfile' to '$backupdir/$newfile'";
 		$this->strout .= ($this->html ? "<p class='spikekillNote'>" : '') .
-			($this->html ? htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') : $message) . ($this->html ? "</p>\n" : "\n");
+			htmlspecialchars($message, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . ($this->html ? "</p>\n" : "\n");
 
-		return @copy($rrdfile, $backupdir . '/' . $newfile);
+		return $this->copyRRDFile($rrdfile, $backupdir . '/' . $newfile);
+	}
+
+	/**
+	 * Copies an RRDfile and gives the copy the mode of the original, so that the
+	 * copy has no more readers than the original.
+	 *
+	 * @param string $rrdfile The RRDfile.
+	 * @param string $newfile The path of the copy.
+	 *
+	 * @return bool True when the copy was made.
+	 */
+	private function copyRRDFile(string $rrdfile, string $newfile) : bool {
+		$mode = @fileperms($rrdfile);
+
+		// close the copy to other users before it holds any data
+		if ($mode === false || !@touch($newfile)) {
+			return false;
+		}
+
+		@chmod($newfile, 0600);
+
+		if (!@copy($rrdfile, $newfile)) {
+			@unlink($newfile);
+
+			return false;
+		}
+
+		@chmod($newfile, $mode & 0777);
+
+		return true;
 	}
 
 	private function selectedDataSources() : array {

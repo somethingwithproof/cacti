@@ -1,6 +1,5 @@
 # Copyright (C) 2004-2026 The Cacti Group. GPL-2.0-or-later.
 import importlib.util
-import json
 from pathlib import Path
 import tempfile
 import unittest

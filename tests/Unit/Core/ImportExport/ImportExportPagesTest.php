@@ -7,7 +7,7 @@
  * which loads the page functions from the checked-in source.
  */
 
-test('import and export page scenario passes', function (string $mode) {
+test('import and export page scenario passes', function (string $mode): void {
 	$pipes   = [];
 	$process = proc_open([PHP_BINARY, dirname(__DIR__, 3) . '/fixtures/Core/ImportExportPages.php', $mode], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 	expect(is_resource($process))->toBeTrue();
@@ -24,10 +24,12 @@ test('import and export page scenario passes', function (string $mode) {
 	'package key details before verification' => ['public-key-details'],
 	'template import result message'          => ['template-import-result'],
 	'template preview dependencies'           => ['template-dependencies'],
+	'import column headings'                  => ['import-column-headers'],
 	'unreadable uploaded package preview'     => ['package-preview-failure'],
 	'unreadable repository package details'   => ['package-details-failure'],
 	'repository import of part of a package'  => ['repository-import-selection'],
 	'unknown template export type'            => ['export-type'],
+	'template export output to the browser'   => ['export-browser'],
 	'results of every imported snmp option'   => ['snmp-option-results'],
 	'template temporary directory'            => ['template-temp-directory'],
 	'package temporary directory'             => ['package-temp-directory'],
@@ -36,7 +38,7 @@ test('import and export page scenario passes', function (string $mode) {
 	'package import option values'            => ['import-flags'],
 ]);
 
-test('the results of every template file of a package are kept', function () {
+test('the results of every template file of a package are kept', function (): void {
 	$pipes   = [];
 	$process = proc_open([PHP_BINARY, dirname(__DIR__, 3) . '/fixtures/Core/PackageTemplateResults.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 	expect(is_resource($process))->toBeTrue();
@@ -50,7 +52,7 @@ test('the results of every template file of a package are kept', function () {
 		->and($output)->toContain('PASS: package-results');
 });
 
-test('a package is not built when a dependent file is missing', function () {
+test('a package is not built when a dependent file is missing', function (): void {
 	$pipes   = [];
 	$process = proc_open([PHP_BINARY, dirname(__DIR__, 3) . '/fixtures/Core/PackageMissingFile.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 	expect(is_resource($process))->toBeTrue();
@@ -64,7 +66,7 @@ test('a package is not built when a dependent file is missing', function () {
 		->and($output)->toContain('PASS: package-missing-file');
 });
 
-test('command line import arguments are handled', function (string $mode) {
+test('command line import arguments are handled', function (string $mode): void {
 	$pipes   = [];
 	$process = proc_open([PHP_BINARY, dirname(__DIR__, 3) . '/fixtures/Core/CliImportArguments.php', $mode], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 	expect(is_resource($process))->toBeTrue();
@@ -83,7 +85,7 @@ test('command line import arguments are handled', function (string $mode) {
 	'template import failure'    => ['template-import-failure'],
 ]);
 
-test('the import and export libraries keep their results and encode what they report', function () {
+test('the import and export libraries keep their results and encode what they report', function (): void {
 	$pipes   = [];
 	$process = proc_open([PHP_BINARY, dirname(__DIR__, 3) . '/fixtures/Core/ImportExportLibraries.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
 	expect(is_resource($process))->toBeTrue();

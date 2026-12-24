@@ -35,7 +35,7 @@ function slice(marker) {
 }
 
 const blocks = ['$.fn.delayKeyup = function', '$.fn.rebind = function', 'function basename(',
-	'function applySkin(', 'function setupSortable(', 'function setupBreadcrumbs(',
+	'function applyFormConditions(', 'function applySkin(', 'function setupSortable(', 'function setupBreadcrumbs(',
 	'function setupResponsiveMenuAndTabs(', 'function setGraphTabs(', 'function sessionNoticesDisplay(',
 	'function raiseMessage(', 'function labelGraphDrilldownIcons('];
 
@@ -110,6 +110,31 @@ function handlerCounts() {
 	};
 }
 
+test('reapplying the skin updates only the conditional controls in the changed form', async ({ page }) => {
+	const body = `
+		<form id="device">
+			<select name="version"><option>2</option><option>3</option></select>
+			<input name="enabled" type="checkbox">
+			<div class="formRow"><input id="username" data-cacti-when='{"version":["3"],"enabled":["on"]}'></div>
+			<input id="locked" disabled data-cacti-when='{"version":["3"]}'>
+		</form>
+		<input id="outside" data-cacti-when='{"version":["3"]}'>`;
+	await boot(page, 'host.php', skinPage + body);
+	await page.evaluate(() => { applySkin(); applySkin(); });
+	const user = page.locator('#username');
+	await expect(user).toBeHidden();
+	await expect(user).toBeDisabled();
+	await page.selectOption('[name="version"]', '3');
+	await expect(user).toBeDisabled();
+	await page.check('[name="enabled"]');
+	await expect(user).toBeVisible();
+	await expect(user).toBeEnabled();
+	await expect(page.locator('#locked')).toBeDisabled();
+	await expect(page.locator('#outside')).toBeEnabled();
+	await page.uncheck('[name="enabled"]');
+	await expect(user).toBeDisabled();
+});
+
 test('repeated applySkin passes leave one handler per control', async ({ page }) => {
 	await boot(page, 'host.php', skinPage);
 
@@ -180,6 +205,25 @@ test('password checks run once after typing pauses, and plain delayKeyup still a
 	await expect.poll(() => page.evaluate(() => typed), { timeout: 3000 }).toBe(2);
 });
 
+test('the button of a masked field shows and hides only its own value', async ({ page }) => {
+	await boot(page, 'host.php', skinPage + `<input type="password" id="snmp_community" value="public">
+		<button type="button" class="formUnmask" aria-controls="snmp_community" aria-pressed="false"><i class="ti ti-eye"></i></button>`);
+	// A partial page load runs applySkin() again. One click must still toggle once.
+	await page.evaluate(() => { applySkin(); applySkin(); });
+	const button = page.locator('.formUnmask');
+
+	await button.click();
+	await expect(page.locator('#snmp_community')).toHaveAttribute('type', 'text');
+	await expect(button).toHaveAttribute('aria-pressed', 'true');
+	await expect(button.locator('i')).toHaveClass('ti ti-eye-off');
+	await expect(page.locator('#password')).toHaveAttribute('type', 'password');
+
+	await button.click();
+	await expect(page.locator('#snmp_community')).toHaveAttribute('type', 'password');
+	await expect(button).toHaveAttribute('aria-pressed', 'false');
+	await expect(button.locator('i')).toHaveClass('ti ti-eye');
+});
+
 test('raiseMessage shows its own message once and keeps the pending one', async ({ page }) => {
 	await boot(page, 'settings.php', '');
 	// With nothing pending, and then with a pending message that must survive.
@@ -200,6 +244,29 @@ test('session notices keep their titles', async ({ page }) => {
 		sessionNoticesDisplay();
 	});
 	expect(await page.evaluate(() => notices)).toEqual([['Saved', 'Device Saved']]);
+});
+
+test('untyped session notices, such as the created graphs list, open the Operation successful dialog', async ({ page }) => {
+	await boot(page, 'graphs_new.php', '');
+	const shown = await page.evaluate(() => {
+		const seen = [];
+		window.sessionMessageDisplay = () => seen.push([sessionMessage.message, sessionMessage.level, sessionMessageTitle, sessionMessageSave]);
+		sessionNotices = [
+			{ id: 'debug_message', message: 'Created: Router - Traffic', title: null, level: MESSAGE_LEVEL_NONE },
+			{ message: 'Other', title: 'Own Title', level: MESSAGE_LEVEL_NONE },
+		];
+		sessionNoticesDisplay();
+		return { seen, notices, title: sessionMessageTitle, pending: sessionMessage };
+	});
+	expect(shown).toEqual({
+		seen: [
+			['Created: Router - Traffic', 0, 'Saved', 'Saved page'],
+			['Other', 0, 'Own Title', 'Saved page'],
+		],
+		notices: [],
+		title: 'Saved',
+		pending: null,
+	});
 });
 
 test('drill-down labels work with jQuery 4, which has no jQuery.trim', async ({ page }) => {

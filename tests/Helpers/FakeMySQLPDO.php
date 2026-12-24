@@ -50,8 +50,18 @@ class FakeMySQLPDO extends PDO {
 	private function translate(string $sql): string {
 		$trim = ltrim($sql);
 
+		// Row locking clauses have no SQLite equivalent; SQLite locks the database.
+		$trim = preg_replace('/\s+(FOR\s+UPDATE|LOCK\s+IN\s+SHARE\s+MODE)\s*$/i', '', $trim);
+
 		// SQL_NO_CACHE is a MySQL SELECT modifier with no SQLite equivalent.
 		$trim = preg_replace('/^SELECT\s+SQL_NO_CACHE\s+/i', 'SELECT ', $trim);
+
+		// SELECT GET_LOCK(...) / RELEASE_LOCK(...): one in-memory connection never
+		// contends with another, so the lock is granted, as MySQL grants an
+		// uncontended lock. Each placeholder is kept so the bound values still bind.
+		if (preg_match('/^SELECT\s+(?:GET_LOCK|RELEASE_LOCK)\s*\(/i', $trim)) {
+			return 'SELECT 1' . str_repeat(', ?', substr_count($trim, '?'));
+		}
 
 		// FLOOR(RAND() * n), as reset_user_perms() uses it, is a random integer below n.
 		$trim = preg_replace('/FLOOR\(\s*RAND\(\)\s*\*\s*(\d+)\s*\)/i', '(ABS(RANDOM()) % $1)', $trim);
@@ -66,21 +76,39 @@ class FakeMySQLPDO extends PDO {
 			return "SELECT name FROM sqlite_master WHERE type='table'";
 		}
 
+		// SHOW COLUMNS ... WHERE Field = 'name' (or a bound ?) returns one exact match.
+		if (preg_match("/^SHOW\\s+COLUMNS\\s+FROM\\s+`?([A-Za-z0-9_]+)`?\\s+WHERE\\s+Field\\s*=\\s*(?:'([A-Za-z0-9_-]+)'|(\\?))\\s*;?$/i", $trim, $m)) {
+			$table = $m[1];
+			$name  = ($m[3] ?? '') === '?' ? '?' : $this->quote($m[2]);
+
+			return "SELECT name AS Field, type AS Type, CASE WHEN \"notnull\" = 0 THEN 'YES' ELSE 'NO' END AS \"Null\", '' AS Collation, '' AS Key, dflt_value AS \"Default\", '' AS Extra FROM pragma_table_info('$table') WHERE name = $name";
+		}
+
 		// SHOW COLUMNS FROM table  (and "SHOW columns FROM table LIKE 'col'")
 		if (preg_match('/^SHOW\s+COLUMNS\s+FROM\s+`?([A-Za-z0-9_]+)`?(?:\s+LIKE\s+(.+))?\s*;?\s*$/is', $trim, $m)) {
 			$table = $m[1];
 			$like  = isset($m[2]) ? trim($m[2], "'\" ;") : null;
+
 			// sqlite pragma returns rows with: cid, name, type, notnull, dflt_value, pk
 			// db_column_exists / db_get_table_column_types only need: Field (name), Type
 			// Use a SELECT over pragma_table_info to project MySQL-shaped column names.
-			$where = $like !== null ? ' WHERE name = ' . $this->quote($like) : '';
+			// a bound LIKE term stays a placeholder so execute() supplies it
+			if ($like === '?') {
+				$where = ' WHERE name = ?';
+			} else {
+				$where = $like !== null ? ' WHERE name = ' . $this->quote($like) : '';
+			}
 
 			return "SELECT name AS Field, type AS Type, CASE WHEN \"notnull\" = 0 THEN 'YES' ELSE 'NO' END AS \"Null\", '' AS Collation, '' AS Key, dflt_value AS \"Default\", '' AS Extra FROM pragma_table_info('$table')$where";
 		}
 
 		// INSERT ... ON DUPLICATE KEY UPDATE ...  -> INSERT OR REPLACE INTO ...
 		if (preg_match('/^INSERT\s+INTO\s+`?([A-Za-z0-9_]+)`?\s*\(([^)]+)\)\s*VALUES\s*(.+?)\s+ON\s+DUPLICATE\s+KEY\s+UPDATE\b.*$/is', $trim, $m)) {
-			return "INSERT OR REPLACE INTO `{$m[1]}` ({$m[2]}) VALUES {$m[3]}";
+			// An id of 0 asks MySQL for the next AUTO_INCREMENT value; sqlite
+			// takes NULL for that and would store the 0 itself.
+			$values = preg_match('/^\s*`?id`?\s*,/i', $m[2]) ? preg_replace('/^\(\s*0\s*,/', '(NULL,', $m[3]) : $m[3];
+
+			return "INSERT OR REPLACE INTO `{$m[1]}` ({$m[2]}) VALUES {$values}";
 		}
 
 		// INSERT IGNORE INTO ...  -> INSERT OR IGNORE INTO ...

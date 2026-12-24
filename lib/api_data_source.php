@@ -218,14 +218,19 @@ function api_data_source_remove_multi(array $local_data_ids, bool $update_totals
 
 	$local_data_ids_chunks = array_chunk($local_data_ids, 1000);
 
+	// output not yet written to the RRD files, here and on remote pollers
+	$boost_tables = ['poller_output', 'poller_output_boost'];
+
 	foreach ($local_data_ids_chunks as $ids_to_delete) {
 		$poller_ids = get_remote_poller_ids_from_data_sources($ids_to_delete);
 
 		$ids_to_delete = array_map(intval(...), $ids_to_delete);
 
-		$data_template_data_ids = db_fetch_assoc('SELECT id
+		[$ids_in, $ids_params] = db_in_params($ids_to_delete);
+
+		$data_template_data_ids = db_fetch_assoc_prepared("SELECT id
 			FROM data_template_data
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
+			WHERE local_data_id IN ($ids_in)", $ids_params);
 
 		if (cacti_sizeof($data_template_data_ids)) {
 			$dtd_ids_to_delete = [];
@@ -234,14 +239,16 @@ function api_data_source_remove_multi(array $local_data_ids, bool $update_totals
 				$dtd_ids_to_delete[] = $data_template_data_id['id'];
 
 				if (cacti_sizeof($dtd_ids_to_delete) >= 1000) {
-					db_execute('DELETE FROM data_input_data
-						WHERE ' . array_to_sql_or($dtd_ids_to_delete, 'data_template_data_id'));
+					[$dtd_in, $dtd_params] = db_in_params($dtd_ids_to_delete);
+
+					db_execute_prepared("DELETE FROM data_input_data
+						WHERE data_template_data_id IN ($dtd_in)", $dtd_params);
 
 					if (cacti_sizeof($poller_ids)) {
 						foreach ($poller_ids as $poller_id) {
 							if (($rcnn_id = poller_push_to_remote_db_connect($poller_id, true)) !== false) {
-								db_execute('DELETE FROM data_input_data
-									WHERE ' . array_to_sql_or($dtd_ids_to_delete, 'data_template_data_id'), true, $rcnn_id);
+								db_execute_prepared("DELETE FROM data_input_data
+									WHERE data_template_data_id IN ($dtd_in)", $dtd_params, true, $rcnn_id);
 							}
 						}
 					}
@@ -251,14 +258,16 @@ function api_data_source_remove_multi(array $local_data_ids, bool $update_totals
 			}
 
 			if (cacti_sizeof($dtd_ids_to_delete)) {
-				db_execute('DELETE FROM data_input_data
-					WHERE ' . array_to_sql_or($dtd_ids_to_delete, 'data_template_data_id'));
+				[$dtd_in, $dtd_params] = db_in_params($dtd_ids_to_delete);
+
+				db_execute_prepared("DELETE FROM data_input_data
+					WHERE data_template_data_id IN ($dtd_in)", $dtd_params);
 
 				if (cacti_sizeof($poller_ids)) {
 					foreach ($poller_ids as $poller_id) {
 						if (($rcnn_id = poller_push_to_remote_db_connect($poller_id, true)) !== false) {
-							db_execute('DELETE FROM data_input_data
-								WHERE ' . array_to_sql_or($dtd_ids_to_delete, 'data_template_data_id'), true, $rcnn_id);
+							db_execute_prepared("DELETE FROM data_input_data
+								WHERE data_template_data_id IN ($dtd_in)", $dtd_params, true, $rcnn_id);
 						}
 					}
 				}
@@ -270,76 +279,51 @@ function api_data_source_remove_multi(array $local_data_ids, bool $update_totals
 			db_execute_prepared("INSERT INTO data_source_purge_action (local_data_id, name, action)
 				SELECT local_data_id, REPLACE(data_source_path, '<path_rra>/', ''), ?
 				FROM data_template_data
-				WHERE " . array_to_sql_or($ids_to_delete, 'local_data_id') . '
-				ON DUPLICATE KEY UPDATE action=VALUES(action)',
-				[$acmethod]);
+				WHERE local_data_id IN ($ids_in)
+				ON DUPLICATE KEY UPDATE action=VALUES(action)",
+				array_merge([$acmethod], $ids_params));
 		}
 
 		// core data
-		db_execute('DELETE FROM data_template_data
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
+		db_execute_prepared("DELETE FROM data_template_data
+			WHERE local_data_id IN ($ids_in)", $ids_params);
 
-		db_execute('DELETE FROM data_template_rrd
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
+		db_execute_prepared("DELETE FROM data_template_rrd
+			WHERE local_data_id IN ($ids_in)", $ids_params);
 
 		poller_item_delete_for_data_source($ids_to_delete);
 
-		db_execute('DELETE FROM data_local
-			WHERE ' . array_to_sql_or($ids_to_delete, 'id'));
+		db_execute_prepared("DELETE FROM data_local
+			WHERE id IN ($ids_in)", $ids_params);
 
-		db_execute('DELETE FROM data_debug
-			WHERE ' . array_to_sql_or($ids_to_delete, 'datasource'));
+		db_execute_prepared("DELETE FROM data_debug
+			WHERE datasource IN ($ids_in)", $ids_params);
 
-		// dsstats
-		db_execute('DELETE FROM data_source_stats_daily
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
-
-		db_execute('DELETE FROM data_source_stats_hourly
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
-
-		db_execute('DELETE FROM data_source_stats_hourly_cache
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
-
-		db_execute('DELETE FROM data_source_stats_hourly_last
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
-
-		db_execute('DELETE FROM data_source_stats_monthly
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
-
-		db_execute('DELETE FROM data_source_stats_weekly
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
-
-		db_execute('DELETE FROM data_source_stats_yearly
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
-
-		// boost
-		db_execute('DELETE FROM poller_output
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
-
-		db_execute('DELETE FROM poller_output_boost
-			WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'));
+		// dsstats, then boost
+		foreach (['data_source_stats_daily', 'data_source_stats_hourly', 'data_source_stats_hourly_cache',
+			'data_source_stats_hourly_last', 'data_source_stats_monthly', 'data_source_stats_weekly',
+			'data_source_stats_yearly', ...$boost_tables] as $table) {
+			db_execute_prepared("DELETE FROM $table WHERE local_data_id IN ($ids_in)", $ids_params);
+		}
 
 		if (cacti_sizeof($poller_ids)) {
 			foreach ($poller_ids as $poller_id) {
 				if (($rcnn_id = poller_push_to_remote_db_connect($poller_id, true)) !== false) {
 					// core data
-					db_execute('DELETE FROM data_template_data
-						WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'), true, $rcnn_id);
+					db_execute_prepared("DELETE FROM data_template_data
+						WHERE local_data_id IN ($ids_in)", $ids_params, true, $rcnn_id);
 
-					db_execute('DELETE FROM data_template_rrd
-						WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'), true, $rcnn_id);
+					db_execute_prepared("DELETE FROM data_template_rrd
+						WHERE local_data_id IN ($ids_in)", $ids_params, true, $rcnn_id);
 
 					poller_item_delete_for_data_source($ids_to_delete, $rcnn_id, false);
 
-					db_execute('DELETE FROM data_local
-						WHERE ' . array_to_sql_or($ids_to_delete, 'id'), true, $rcnn_id);
+					db_execute_prepared("DELETE FROM data_local
+						WHERE id IN ($ids_in)", $ids_params, true, $rcnn_id);
 
-					// boost
-					db_execute('DELETE FROM poller_output
-						WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'), true, $rcnn_id);
-
-					db_execute('DELETE FROM poller_output_boost
-						WHERE ' . array_to_sql_or($ids_to_delete, 'local_data_id'), true, $rcnn_id);
+					foreach ($boost_tables as $table) {
+						db_execute_prepared("DELETE FROM $table WHERE local_data_id IN ($ids_in)", $ids_params, true, $rcnn_id);
+					}
 				}
 
 				api_data_source_cache_crc_update($poller_id);
@@ -421,21 +405,23 @@ function api_data_source_disable_multi(array $local_data_ids) : void {
 	$local_data_ids_chunks = array_chunk(array_map(intval(...), $local_data_ids), 1000);
 
 	foreach ($local_data_ids_chunks as $ids_to_disable) {
+		[$ids_in, $ids_params] = db_in_params($ids_to_disable);
+
 		$poller_ids += array_rekey(
-			db_fetch_assoc('SELECT poller_id
+			db_fetch_assoc_prepared("SELECT poller_id
 				FROM poller_item
-				WHERE ' . array_to_sql_or($ids_to_disable, 'local_data_id')),
+				WHERE local_data_id IN ($ids_in)", $ids_params),
 			'poller_id', 'poller_id'
 		);
 
 		poller_item_delete_for_data_source($ids_to_disable);
-		db_execute("UPDATE data_template_data SET active='' WHERE " . array_to_sql_or($ids_to_disable, 'local_data_id'));
+		db_execute_prepared("UPDATE data_template_data SET active='' WHERE local_data_id IN ($ids_in)", $ids_params);
 
 		if (cacti_sizeof($poller_ids)) {
 			foreach ($poller_ids as $poller_id) {
 				if (($rcnn_id = poller_push_to_remote_db_connect($poller_id, true)) !== false) {
 					poller_item_delete_for_data_source($ids_to_disable, $rcnn_id, false);
-					db_execute("UPDATE data_template_data SET active='' WHERE " . array_to_sql_or($ids_to_disable, 'local_data_id'), true, $rcnn_id);
+					db_execute_prepared("UPDATE data_template_data SET active='' WHERE local_data_id IN ($ids_in)", $ids_params, true, $rcnn_id);
 				}
 			}
 		}
@@ -672,114 +658,157 @@ function api_reapply_suggested_data_source_data(int $local_data_id) : void {
  */
 function api_data_source_duplicate(int $_local_data_id, int $_data_template_id, string $data_source_title) : mixed {
 	global $struct_data_source, $struct_data_source_item;
+	global $database_sessions, $database_hostname, $database_port, $database_default, $database_last_error;
+
+	$db_conn = $database_sessions["$database_hostname:$database_port:$database_default"] ?? false;
+
+	if (!($db_conn instanceof PDO)) {
+		return false;
+	}
+
+	// a caller's transaction is kept; this copy then rolls back to its own savepoint
+	$nested              = $db_conn->inTransaction();
+	$began               = false;
+	$complete            = false;
+	$previous_error      = $database_last_error ?? '';
+	$database_last_error = '';
 
 	$data_template_id   = 0;
 	$local_data_id      = 0;
+	$data_local         = [];
 	$data_template_data = [];
 	$data_input_datas   = [];
 	$data_template_rrds = [];
 
-	if (!empty($_local_data_id)) {
-		$data_local = db_fetch_row_prepared('SELECT *
-			FROM data_local
-			WHERE id = ?',
-			[$_local_data_id]);
+	try {
+		$began = $nested ? db_execute('SAVEPOINT duplicate_data_source') : db_begin_transaction($db_conn);
 
-		if (!cacti_sizeof($data_local)) {
+		if (!$began) {
 			return false;
 		}
 
-		$data_template_data = db_fetch_row_prepared('SELECT *
-			FROM data_template_data
-			WHERE local_data_id = ?',
-			[$_local_data_id]);
+		if (!empty($_local_data_id)) {
+			$data_local = db_fetch_row_prepared('SELECT *
+				FROM data_local
+				WHERE id = ?',
+				[$_local_data_id]);
 
-		$data_template_rrds = db_fetch_assoc_prepared('SELECT *
-			FROM data_template_rrd
-			WHERE local_data_id = ?',
-			[$_local_data_id]);
+			if (!cacti_sizeof($data_local)) {
+				return false;
+			}
 
-		$data_input_datas   = db_fetch_assoc_prepared('SELECT *
-			FROM data_input_data
-			WHERE data_template_data_id = ?',
-			[$data_template_data['id']]);
+			$data_template_data = db_fetch_row_prepared('SELECT *
+				FROM data_template_data
+				WHERE local_data_id = ?',
+				[$_local_data_id]);
 
-		// create new entry: data_local
-		$save['id']               = 0;
-		$save['data_template_id'] = $data_local['data_template_id'];
-		$save['host_id']          = $data_local['host_id'];
-		$save['snmp_query_id']    = $data_local['snmp_query_id'];
-		$save['snmp_index']       = $data_local['snmp_index'];
+			if (!cacti_sizeof($data_template_data)) {
+				return false;
+			}
 
-		$local_data_id = sql_save($save, 'data_local');
+			$data_template_rrds = db_fetch_assoc_prepared('SELECT *
+				FROM data_template_rrd
+				WHERE local_data_id = ?',
+				[$_local_data_id]);
 
-		$data_template_data['name'] = str_replace('<ds_title>', $data_template_data['name'], $data_source_title);
-	} elseif (!empty($_data_template_id)) {
-		$data_template = db_fetch_row_prepared('SELECT *
-			FROM data_template
-			WHERE id = ?',
-			[$_data_template_id]);
+			$data_input_datas   = db_fetch_assoc_prepared('SELECT *
+				FROM data_input_data
+				WHERE data_template_data_id = ?',
+				[$data_template_data['id']]);
 
-		if (!cacti_sizeof($data_template)) {
+			// create new entry: data_local
+			$save['id']               = 0;
+			$save['data_template_id'] = $data_local['data_template_id'];
+			$save['host_id']          = $data_local['host_id'];
+			$save['snmp_query_id']    = $data_local['snmp_query_id'];
+			$save['snmp_index']       = $data_local['snmp_index'];
+
+			$local_data_id = sql_save($save, 'data_local');
+
+			if ($local_data_id === false) {
+				return false;
+			}
+
+			$data_template_data['name'] = str_replace('<ds_title>', $data_template_data['name'], $data_source_title);
+		} elseif (!empty($_data_template_id)) {
+			$data_template = db_fetch_row_prepared('SELECT *
+				FROM data_template
+				WHERE id = ?',
+				[$_data_template_id]);
+
+			if (!cacti_sizeof($data_template)) {
+				return false;
+			}
+
+			$data_template_data = db_fetch_row_prepared('SELECT *
+				FROM data_template_data
+				WHERE data_template_id = ?
+				AND local_data_id = 0',
+				[$_data_template_id]);
+
+			if (!cacti_sizeof($data_template_data)) {
+				return false;
+			}
+
+			$data_template_rrds = db_fetch_assoc_prepared('SELECT *
+				FROM data_template_rrd
+				WHERE data_template_id = ?
+				AND local_data_id = 0',
+				[$_data_template_id]);
+
+			$data_input_datas = db_fetch_assoc_prepared('SELECT *
+				FROM data_input_data
+				WHERE data_template_data_id = ?',
+				[$data_template_data['id']]);
+
+			// create new entry: data_template
+			$save['id']   = 0;
+			$save['hash'] = get_hash_data_template(0);
+			$save['name'] = str_replace('<template_title>', $data_template['name'], $data_source_title);
+
+			$data_template_id = sql_save($save, 'data_template');
+
+			if ($data_template_id === false) {
+				return false;
+			}
+		} else {
 			return false;
 		}
 
-		$data_template_data = db_fetch_row_prepared('SELECT *
-			FROM data_template_data
-			WHERE data_template_id = ?
-			AND local_data_id = 0',
-			[$_data_template_id]);
+		// create new entry: data_template_data
+		$save = [];
 
-		$data_template_rrds = db_fetch_assoc_prepared('SELECT *
-			FROM data_template_rrd
-			WHERE data_template_id = ?
-			AND local_data_id = 0',
-			[$_data_template_id]);
+		$save['id']                          = 0;
+		$save['local_data_id']               = $local_data_id;
+		$save['local_data_template_data_id'] = ($data_template_data['local_data_template_data_id'] ?? 0);
+		$save['data_template_id']            = (!empty($_local_data_id) ? $data_template_data['data_template_id'] : $data_template_id);
+		$save['name_cache']                  = $data_template_data['name_cache'];
 
-		$data_input_datas = db_fetch_assoc_prepared('SELECT *
-			FROM data_input_data
-			WHERE data_template_data_id = ?',
-			[$data_template_data['id']]);
+		foreach ($struct_data_source as $field => $array) {
+			// the copy gets its own RRD path; skipping it keeps the shared form array intact
+			if ($field == 'data_source_path') {
+				continue;
+			}
 
-		// create new entry: data_template
-		$save['id']   = 0;
-		$save['hash'] = get_hash_data_template(0);
-		$save['name'] = str_replace('<template_title>', $data_template['name'], $data_source_title);
+			$save[$field] = $data_template_data[$field];
 
-		$data_template_id = sql_save($save, 'data_template');
-	}
-
-	// the copy gets its own RRD path; skip the field without changing the shared definition
-	$fields = $struct_data_source;
-
-	unset($fields['data_source_path']);
-
-	// create new entry: data_template_data
-	$save = [];
-
-	$save['id']                          = 0;
-	$save['local_data_id']               = ($local_data_id ?? 0);
-	$save['local_data_template_data_id'] = ($data_template_data['local_data_template_data_id'] ?? 0);
-	$save['data_template_id']            = (!empty($_local_data_id) ? $data_template_data['data_template_id'] : $data_template_id);
-	$save['name_cache']                  = $data_template_data['name_cache'];
-
-	foreach ($fields as $field => $array) {
-		$save[$field] = $data_template_data[$field];
-
-		if ($array['flags'] != 'ALWAYSTEMPLATE') {
-			$save['t_' . $field] = $data_template_data['t_' . $field];
+			if ($array['flags'] != 'ALWAYSTEMPLATE') {
+				$save['t_' . $field] = $data_template_data['t_' . $field];
+			}
 		}
-	}
 
-	$data_template_data_id = sql_save($save, 'data_template_data');
+		$data_template_data_id = sql_save($save, 'data_template_data');
 
-	// create new entry(s): data_template_rrd
-	if (cacti_sizeof($data_template_rrds)) {
+		if ($data_template_data_id === false) {
+			return false;
+		}
+
+		// create new entry(s): data_template_rrd
 		foreach ($data_template_rrds as $data_template_rrd) {
 			$save = [];
 
 			$save['id']                         = 0;
-			$save['local_data_id']              = ($local_data_id ?? 0);
+			$save['local_data_id']              = $local_data_id;
 			$save['local_data_template_rrd_id'] = ($data_template_rrd['local_data_template_rrd_id'] ?? 0);
 			$save['data_template_id']           = (!empty($_local_data_id) ? $data_template_rrd['data_template_id'] : $data_template_id);
 
@@ -797,58 +826,96 @@ function api_data_source_duplicate(int $_local_data_id, int $_data_template_id, 
 				}
 			}
 
-			$data_template_rrd_id = sql_save($save, 'data_template_rrd');
+			if (sql_save($save, 'data_template_rrd') === false) {
+				return false;
+			}
 		}
-	}
 
-	// create new entry(s): data_input_data
-	if (cacti_sizeof($data_input_datas)) {
-		/* Stamp the duplicated rows with the new entity's identity, not
-		 * the source row's. For a duplicated data source the new rows
-		 * point at $local_data_id and that source's host_id; for a
-		 * duplicated template they point at the new $data_template_id
-		 * with local_data_id = 0 and host_id = 0 (templates have no
-		 * device of their own). Mirrors the data_template_data save at
-		 * line 759 above which branches the same way. */
+		// create new entry(s): data_input_data
+		if (cacti_sizeof($data_input_datas)) {
+			/* Stamp the duplicated rows with the new entity's identity, not
+			 * the source row's. For a duplicated data source the new rows
+			 * point at $local_data_id and that source's host_id; for a
+			 * duplicated template they point at the new $data_template_id
+			 * with local_data_id = 0 and host_id = 0 (templates have no
+			 * device of their own). Mirrors the data_template_data save
+			 * above which branches the same way. */
+			if (!empty($_local_data_id)) {
+				$bound_data_template_id = $data_template_data['data_template_id'];
+				$bound_local_data_id    = $local_data_id;
+				$bound_host_id          = $data_local['host_id'];
+			} else {
+				$bound_data_template_id = $data_template_id;
+				$bound_local_data_id    = 0;
+				$bound_host_id          = 0;
+			}
+
+			// the copy is new, so a conflicting row is a failure rather than a value to keep
+			foreach ($data_input_datas as $data_input_data) {
+				if (!db_execute_prepared('INSERT INTO data_input_data
+					(data_input_field_id, data_template_data_id, data_template_id, local_data_id, host_id, t_value, value)
+					VALUES (?, ?, ?, ?, ?, ?, ?)',
+					[
+						$data_input_data['data_input_field_id'],
+						$data_template_data_id,
+						$bound_data_template_id,
+						$bound_local_data_id,
+						$bound_host_id,
+						$data_input_data['t_value'],
+						$data_input_data['value']
+					])) {
+					return false;
+				}
+			}
+		}
+
 		if (!empty($_local_data_id)) {
-			$bound_data_template_id = $data_template_data['data_template_id'];
-			$bound_local_data_id    = $local_data_id;
-			$bound_host_id          = $data_local['host_id'];
+			// plugins are notified once the copy commits
+			update_data_source_title_cache($local_data_id, false);
+		}
+
+		// a failed write in a nested helper is reported only through the last error
+		if ($database_last_error != '') {
+			return false;
+		}
+
+		if ($nested) {
+			$complete = db_execute('RELEASE SAVEPOINT duplicate_data_source');
 		} else {
-			$bound_data_template_id = $data_template_id;
-			$bound_local_data_id    = 0;
-			$bound_host_id          = 0;
+			$complete = db_commit_transaction($db_conn);
 		}
 
-		foreach ($data_input_datas as $data_input_data) {
-			db_execute_prepared('INSERT IGNORE INTO data_input_data
-				(data_input_field_id, data_template_data_id, data_template_id, local_data_id, host_id, t_value, value)
-				VALUES (?, ?, ?, ?, ?, ?, ?)',
-				[
-					$data_input_data['data_input_field_id'],
-					$data_template_data_id,
-					$bound_data_template_id,
-					$bound_local_data_id,
-					$bound_host_id,
-					$data_input_data['t_value'],
-					$data_input_data['value']
-				]
-			);
+		if (!$complete) {
+			return false;
 		}
-	}
 
-	if (!empty($_local_data_id)) {
-		update_data_source_title_cache($local_data_id);
-	}
+		if (!empty($_local_data_id)) {
+			// a caller holding the transaction has not committed the copy yet
+			if (!$nested) {
+				api_plugin_hook_function('update_data_source_title_cache', $local_data_id);
+			}
 
-	if ($_local_data_id > 0) {
-		return $local_data_id;
-	}
+			return $local_data_id;
+		}
 
-	if ($_data_template_id > 0) {
 		return $data_template_id;
-	} else {
+	} catch (Throwable $e) {
+		cacti_log('ERROR: api_data_source_duplicate failed: ' . $e->getMessage(), false, 'WEBUI');
+
 		return false;
+	} finally {
+		if ($database_last_error == '') {
+			$database_last_error = $previous_error;
+		}
+
+		if ($began && !$complete) {
+			if ($nested) {
+				db_execute('ROLLBACK TO SAVEPOINT duplicate_data_source');
+				db_execute('RELEASE SAVEPOINT duplicate_data_source');
+			} else {
+				db_rollback_transaction($db_conn);
+			}
+		}
 	}
 }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read-only verification of the project's PHP profile before analysis."""
+
 import base64
 import json
 import os
@@ -25,11 +26,12 @@ def validate_profile(policy, profile, response):
     if active != expected_active:
         missing = sorted(expected_active - active)
         unexpected = sorted(active - expected_active)
-        raise ValueError(f'PHP rule inventory differs from reviewed baseline: missing={missing}, unexpected={unexpected}')
+        raise ValueError(
+            f'PHP rule inventory differs from reviewed baseline: missing={missing}, unexpected={unexpected}'
+        )
     expected = {**policy['configure'], 'php:S103': {'maximumLineLength': '120'}}
     for rule, parameters in expected.items():
-        activations = [item for item in response['actives'].get(rule, [])
-                       if item['qProfile'] == profile['key']]
+        activations = [item for item in response['actives'].get(rule, []) if item['qProfile'] == profile['key']]
         if len(activations) != 1:
             raise ValueError(f'Cannot verify activation of {rule}')
         actual = {item['key']: item['value'] for item in activations[0]['params']}
@@ -52,15 +54,26 @@ def main():
         with urllib.request.urlopen(request, timeout=45) as response:
             return json.load(response)
 
-    profiles = get('qualityprofiles/search', {
-        'organization': policy['organization'], 'project': policy['project'], 'language': 'php',
-    })['profiles']
+    profiles = get(
+        'qualityprofiles/search',
+        {
+            'organization': policy['organization'],
+            'project': policy['project'],
+            'language': 'php',
+        },
+    )['profiles']
     if len(profiles) != 1:
         raise SystemExit('Cannot identify the project PHP profile')
-    rules = get('rules/search', {
-        'organization': policy['organization'], 'qprofile': profiles[0]['key'],
-        'activation': 'true', 'f': 'actives', 'ps': '500',
-    })
+    rules = get(
+        'rules/search',
+        {
+            'organization': policy['organization'],
+            'qprofile': profiles[0]['key'],
+            'activation': 'true',
+            'f': 'actives',
+            'ps': '500',
+        },
+    )
     if rules['total'] != len(rules['rules']):
         raise SystemExit('Profile verification requires the complete rule inventory')
     validate_profile(policy, profiles[0], rules)

@@ -26,6 +26,7 @@
 require_once(__DIR__ . '/include/cli_check.php');
 require_once(CACTI_PATH_LIBRARY . '/snmp.php');
 require_once(CACTI_PATH_LIBRARY . '/poller.php');
+require_once(CACTI_PATH_LIBRARY . '/script_server.php');
 require_once(CACTI_PATH_LIBRARY . '/rrd.php');
 require_once(CACTI_PATH_LIBRARY . '/ping.php');
 require_once(CACTI_PATH_LIBRARY . '/boost.php');
@@ -326,44 +327,20 @@ if (cacti_sizeof($poller_items) && read_config_option('poller_enabled') == 'on')
 	 * include file for script processing
 	 */
 	if ($script_server_calls > 0) {
-		$cactides = [
-			0 => ['pipe', 'r'], // stdin is a pipe that the child will read from
-			1 => ['pipe', 'w'], // stdout is a pipe that the child will write to
-			2 => ['pipe', 'w']  // stderr is a pipe to write to
-		];
+		[$cactiphp, $pipes, $using_proc_function] = script_server_open('cmd', (int) $poller_id, CACTI_CONNECTION, (float) $script_timeout);
 
-		$php_path = cacti_escapeshellarg((string) read_config_option('path_php_binary'));
-
-		$command = $php_path . ' -q ' .
-			cacti_escapeshellarg(CACTI_PATH_BASE . '/script_server.php') .
-			' --environ=cmd ' .
-			' --poller=' . $poller_id .
-			' --mode=' . CACTI_CONNECTION;
-
-		$cactiphp = proc_open($command, $cactides, $pipes);
-
-		// proc_open returns false if the child could not be spawned; fall back to
-		// the non-proc path rather than reading from non-existent pipes
-		if (!is_resource($cactiphp)) {
+		if (!$using_proc_function) {
 			cacti_log('WARNING: Unable to start PHP Script Server, falling back to direct execution',
 				$print_data_to_stdout,
 				'POLLER',
 				POLLER_VERBOSITY_LOW);
-
-			$using_proc_function = false;
-			$cactiphp            = false;
 		} else {
-			$output = fgets($pipes[1], 1024);
-
-			if (substr_count((string) $output, 'Started') != 0) {
-				cacti_log('PHP Script Server Started Properly', $print_data_to_stdout, 'POLLER', POLLER_VERBOSITY_HIGH);
-			}
-
-			$using_proc_function = true;
+			cacti_log('PHP Script Server Started Properly', $print_data_to_stdout, 'POLLER', POLLER_VERBOSITY_HIGH);
 		}
 	} else {
 		$using_proc_function = false;
 		$cactiphp            = false;
+		$pipes               = false;
 	}
 
 	foreach ($poller_items as $item) {
@@ -596,13 +573,7 @@ if (cacti_sizeof($poller_items) && read_config_option('poller_enabled') == 'on')
 	}
 
 	if ($using_proc_function) {
-		// close php server process
-		@fwrite($pipes[0], "quit\r\n");
-		fclose($pipes[0]);
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-
-		$return_value = proc_close($cactiphp);
+		script_server_close($cactiphp, $pipes);
 	}
 
 	// take time and log performance data
@@ -833,7 +804,7 @@ function update_system_mibs(int $host_id) : void {
 }
 
 function collect_device_data(array &$item, array &$error_ds, int $script_timeout) : string {
-	global $print_data_to_stdout, $using_proc_function, $pipes, $cactiphp;
+	global $poller_id, $print_data_to_stdout, $using_proc_function, $pipes, $cactiphp;
 
 	$thread_start = microtime(true);
 	$ds           = $item['local_data_id'];
@@ -906,11 +877,17 @@ function collect_device_data(array &$item, array &$error_ds, int $script_timeout
 				$output = trim(exec_poll($item['arg1'], $script_timeout, $item));
 				$type   = 'SCRIPT';
 			} else {
-				$output = trim(str_replace("\n", '', exec_poll_php($item['arg1'], $using_proc_function, $pipes, $cactiphp)));
-				$type   = 'SERVER';
+				$worker_healthy = true;
+				$output         = trim(str_replace("\n", '', exec_poll_php($item['arg1'], $using_proc_function, $pipes, $cactiphp, (float) $script_timeout, $worker_healthy)));
+				$type           = 'SERVER';
+
+				if (!$worker_healthy) {
+					script_server_replace($cactiphp, $pipes, $using_proc_function, 'cmd', (int) $poller_id, CACTI_CONNECTION, (float) $script_timeout);
+				}
 			}
 
-			$log_arg1 = poller_redact_snmp_secrets($item['arg1'], $item);
+			// mask the device credentials in every escaped form, then the SNMP auth fields
+			$log_arg1 = script_server_redact_command(poller_redact_snmp_secrets($item['arg1'], $item));
 
 			if ($output == 'U') {
 				$error_ds[$ds] = $ds;
@@ -951,6 +928,29 @@ function collect_device_data(array &$item, array &$error_ds, int $script_timeout
 	}
 
 	return $output;
+}
+
+/**
+ * Records the uptime read by an Uptime Goes Backwards check on the Device, and on
+ * the main server when running on an online Remote Data Collector.
+ *
+ * @param int $host_id The host ID.
+ * @param int $uptime  The uptime in hundredths of a second.
+ *
+ * @return void No value is returned.
+ */
+function cmd_update_device_uptime(int $host_id, int $uptime) : void {
+	global $config, $remote_db_cnn_id;
+
+	$sql = "UPDATE host SET snmp_sysUpTimeInstance = ?
+		WHERE deleted = ''
+		AND id = ?";
+
+	db_execute_prepared($sql, [$uptime, $host_id]);
+
+	if ($config['poller_id'] > 1 && $config['connection'] == 'online' && is_object($remote_db_cnn_id)) {
+		db_execute_prepared($sql, [$uptime, $host_id], true, $remote_db_cnn_id);
+	}
 }
 
 function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) : bool {
@@ -1019,9 +1019,12 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 				debug_level($host_id,
 					POLLER_VERBOSITY_DEBUG));
 
+			$device_uptime = false;
+			$host_uptime   = false;
+
 			foreach ($reindex as $index_item) {
 				$assert_fail = false;
-				$log_arg1    = poller_redact_snmp_secrets($index_item['arg1'], $item);
+				$log_arg1    = script_server_redact_command(poller_redact_snmp_secrets($index_item['arg1'], $item));
 
 				switch ($index_item['action']) {
 					case POLLER_ACTION_SNMP:
@@ -1038,6 +1041,10 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 								// can't permanently disagree
 								$output = cacti_snmp_select_uptime($system_uptime, $engine_time, null, true);
 
+								if (is_numeric($output) && $output >= 0) {
+									$device_uptime = (int) $output;
+								}
+
 								if ($output === false) {
 									$output = 'U';
 								}
@@ -1046,6 +1053,11 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 
 								if ($output === false) {
 									$output = 'U';
+								}
+
+								// hrSystemUptime, the system rather than the agent uptime
+								if (trim($index_item['arg1']) == '.1.3.6.1.2.1.25.1.1.0' && is_numeric($output) && $output >= 0) {
+									$host_uptime = (int) $output;
 								}
 							}
 						} else {
@@ -1103,12 +1115,19 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 
 						break;
 					case POLLER_ACTION_SCRIPT_PHP:
-						$output = trim(str_replace("\n",
+						$worker_healthy = true;
+						$output         = trim(str_replace("\n",
 							'',
 							exec_poll_php($index_item['arg1'],
 								$using_proc_function,
 								$pipes,
-								$cactiphp)));
+								$cactiphp,
+								(float) $script_timeout,
+								$worker_healthy)));
+
+						if (!$worker_healthy) {
+							script_server_replace($cactiphp, $pipes, $using_proc_function, 'cmd', (int) $poller_id, CACTI_CONNECTION, (float) $script_timeout);
+						}
 
 						if (!is_numeric($output)) {
 							if (prepare_validate_result($output) == false) {
@@ -1296,6 +1315,17 @@ function ping_and_reindex_check(array &$item, bool $mibs, int $script_timeout) :
 						}
 					}
 				}
+			}
+
+			// Uptime Goes Backwards reads the uptime on every poll, so keep the
+			// Device uptime current between the system MIB refreshes.  Prefer the
+			// agent uptime, as --mibs does, and fall back to the system uptime
+			if ($device_uptime === false) {
+				$device_uptime = $host_uptime;
+			}
+
+			if ($device_uptime !== false) {
+				cmd_update_device_uptime($host_id, $device_uptime);
 			}
 		}
 	}

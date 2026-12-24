@@ -343,7 +343,8 @@ function api_networks_discover(int $network_id, bool $discover_debug, bool $disc
 				$args_debug .= ($discover_dryrun) ? ' --dryrun' : '';
 				exec_background(read_config_option('path_php_binary'), '-q ' . read_config_option('path_webroot') . "/poller_automation.php --network=$network_id --force" . $args_debug);
 			} else {
-				$args_debug = ($discover_debug) ? '&debug=true' : '';
+				$args_debug  = ($discover_debug) ? '&debug=true' : '';
+				$args_debug .= ($discover_dryrun) ? '&dryrun=true' : '';
 
 				$url = CACTI_PATH_URL . 'remote_agent.php?action=discover&network=' . $network_id . $args_debug;
 
@@ -629,7 +630,7 @@ function network_get_field_array(array $network = []) : array {
 		'subnet_range' => [
 			'method'        => 'textarea',
 			'friendly_name' => __('Subnet Range'),
-			'description'   => __('Enter valid Network Ranges separated by commas.  You may use an IP address, a Network range such as 192.168.1.0/24 or 192.168.1.0/255.255.255.0, or using wildcards such as 192.168.*.*'),
+			'description'   => __('Enter valid Network Ranges separated by commas.  You may use an IP address, a Network range such as 192.168.1.0/24 or 192.168.1.0/255.255.255.0, or using wildcards such as 192.168.*.*.  Wildcards must be the trailing octets, so a form such as 10.1.*.1 is rejected.'),
 			'value'         => '|arg1:subnet_range|',
 			'textarea_rows' => '4',
 			'textarea_cols' => '80',
@@ -639,12 +640,12 @@ function network_get_field_array(array $network = []) : array {
 		'ignore_ips' => [
 			'method'        => 'textarea',
 			'friendly_name' => __('IP Addresses to Ignore'),
-			'description'   => __('Enter valid comma separated list command of IP Addresses from this range to ignore.'),
+			'description'   => __('Enter a comma separated list of IP Addresses or CIDR blocks such as 192.168.1.0/28 from this range to ignore.'),
 			'value'         => '|arg1:ignore_ips|',
 			'textarea_rows' => '2',
 			'textarea_cols' => '80',
 			'max_length'    => '1024',
-			'placeholder'   => __('Comma delimited list of IP Addresses to not scan')
+			'placeholder'   => __('Comma delimited list of IP Addresses or CIDR blocks to not scan')
 		],
 		'total_ips' => [
 			'method'        => 'other',
@@ -914,9 +915,10 @@ function network_edit() : void {
 	network_edit_javascript();
 }
 
-function get_networks(string &$sql_where, int $rows, bool $apply_limits = true) : mixed {
+function get_networks(string &$sql_where, array &$sql_params, int $rows, bool $apply_limits = true) : mixed {
 	if (grv('filter') != '') {
-		$sql_where = ' WHERE (automation_networks.name LIKE ' . db_qstr('%' . grv('filter') . '%') . ')';
+		$sql_where    = ' WHERE (automation_networks.name LIKE ?)';
+		$sql_params[] = '%' . grv('filter') . '%';
 	}
 
 	$sql_order = get_order_string();
@@ -935,7 +937,7 @@ function get_networks(string &$sql_where, int $rows, bool $apply_limits = true) 
 		$sql_order
 		$sql_limit";
 
-	return db_fetch_assoc($query_string);
+	return db_fetch_assoc_prepared($query_string, $sql_params);
 }
 
 function networks() : void {
@@ -957,11 +959,12 @@ function networks() : void {
 		$rows = grv('rows');
 	}
 
-	$sql_where = '';
+	$sql_where  = '';
+	$sql_params = [];
 
-	$networks = get_networks($sql_where, $rows);
+	$networks = get_networks($sql_where, $sql_params, $rows);
 
-	$total_rows = db_fetch_cell('SELECT COUNT(*) FROM automation_networks ' . $sql_where);
+	$total_rows = db_fetch_cell_prepared('SELECT COUNT(*) FROM automation_networks ' . $sql_where, $sql_params);
 
 	$nav = html_nav_bar('automation_networks.php', MAX_DISPLAY_PAGES, grv('page'), $rows, $total_rows, 14, __('Networks'), 'page', 'main');
 

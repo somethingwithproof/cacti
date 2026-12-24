@@ -26,56 +26,15 @@
 require(__DIR__ . '/../include/cli_check.php');
 
 // process calling arguments
-$parms = $_SERVER['argv'];
-array_shift($parms);
+require_once(CACTI_PATH_LIBRARY . '/cli_flags.php');
 
 global $debug, $database_default;
 
-$debug = false;
-$local = false;
-$form  = '';
 $start = time();
-
-if (cacti_sizeof($parms)) {
-	foreach ($parms as $parameter) {
-		if (str_contains($parameter, '=')) {
-			[$arg, $value] = explode('=', $parameter, 2);
-		} else {
-			$arg   = $parameter;
-			$value = '';
-		}
-
-		switch ($arg) {
-			case '-d':
-			case '--debug':
-				$debug = true;
-
-				break;
-			case '--local':
-				$local = true;
-
-				break;
-			case '--version':
-			case '-V':
-			case '-v':
-				display_version();
-
-				exit(0);
-			case '--help':
-			case '-H':
-			case '-h':
-				display_help();
-
-				exit(0);
-
-			default:
-				print 'ERROR: Invalid Parameter ' . $parameter . PHP_EOL . PHP_EOL;
-				display_help();
-
-				exit(1);
-		}
-	}
-}
+$flags = cacti_cli_flags(array_slice($_SERVER['argv'], 1), ['--local'], display_help(...), display_version(...));
+$debug = isset($flags['--debug']);
+$local = isset($flags['--local']);
+$form  = '';
 
 print 'NOTE: Analyzing All Cacti Database Tables' . PHP_EOL;
 
@@ -95,12 +54,21 @@ $tables = db_fetch_assoc('SHOW TABLES FROM `' . $database_default . '`');
 
 if (cacti_sizeof($tables)) {
 	foreach ($tables as $table) {
+		$name = $table['Tables_in_' . $database_default];
+
+		// a table name cannot be bound, so only plain names are analyzed
+		if (!db_is_safe_identifier($name)) {
+			print 'WARNING: Skipping a table whose name is not a plain identifier' . PHP_EOL;
+
+			continue;
+		}
+
 		if (db_binlog_enabled()) {
-			print "NOTE: Analyzing Table -> '" . $table['Tables_in_' . $database_default] . "' without writing to the binlog";
-			$status = db_execute('ANALYZE TABLE NO_WRITE_TO_BINLOG ' . $table['Tables_in_' . $database_default] . $form);
+			print "NOTE: Analyzing Table -> '" . $name . "' without writing to the binlog";
+			$status = db_execute('ANALYZE TABLE NO_WRITE_TO_BINLOG `' . $name . '`' . $form);
 		} else {
-			print "NOTE: Analyzing Table -> '" . $table['Tables_in_' . $database_default] . "'";
-			$status = db_execute('ANALYZE TABLE ' . $table['Tables_in_' . $database_default] . $form);
+			print "NOTE: Analyzing Table -> '" . $name . "'";
+			$status = db_execute('ANALYZE TABLE `' . $name . '`' . $form);
 		}
 
 		print ($status == 0 ? ' Failed' : ' Successful') . PHP_EOL;

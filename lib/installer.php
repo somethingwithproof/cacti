@@ -23,11 +23,19 @@
 */
 
 include_once(__DIR__ . '/../lib/poller.php');
+require_once __DIR__ . '/Installer/CommandRunner.php';
+require_once __DIR__ . '/Installer/CompletionWarnings.php';
+require_once __DIR__ . '/Installer/SchemaRequirements.php';
+require_once __DIR__ . '/Installer/DependencyPreflight.php';
+require_once __DIR__ . '/Installer/RunReport.php';
+require_once __DIR__ . '/Installer/UpgradePlan.php';
+require_once __DIR__ . '/Installer/AuthenticationRequirements.php';
 include_once(__DIR__ . '/../lib/log_retention.php');
 
 class Installer implements JsonSerializable {
-	const EXIT_DB_EMPTY = 1;
-	const EXIT_DB_OLD   = 2;
+	private ?\Cacti\Installer\RunReport $runReport = null;
+	const EXIT_DB_EMPTY                            = 1;
+	const EXIT_DB_OLD                              = 2;
 
 	/*
 	 * The STEP_ constants are defined in the following files: *
@@ -141,8 +149,6 @@ class Installer implements JsonSerializable {
 	 *
 	 */
 	public function __construct(array $install_params = []) {
-		log_install_high('step', 'Install Parameters: ' . clean_up_lines(var_export($install_params, true)));
-
 		$this->old_cacti_version = get_cacti_db_version_raw();
 		$this->setRuntime($install_params['Runtime'] ?? 'unknown');
 
@@ -153,6 +159,24 @@ class Installer implements JsonSerializable {
 			$step = $this->getStepDefault();
 		}
 		$this->stepError = false;
+
+		if ($this->runtime != 'Cli' && isset($install_params['Step']) && !Installer::isReachableStep((int) $step, (int) $install_params['Step'])) {
+			// The browser names the step it wants, but which steps follow the stored
+			// one is the server's decision.
+			log_install_always('step', 'Ignoring step ' . clean_up_lines(var_export($install_params['Step'], true)) . ' requested at step ' . clean_up_lines(var_export($step, true)));
+			unset($install_params['Step']);
+		}
+
+		if (Installer::isAbandonedInstallStep($step, $this->runtime)) {
+			// cli/install_cacti.php registers the install process before it gets
+			// here, so no installer is running and this step was left by a run that
+			// died. Start over, otherwise the options given now would be discarded
+			// and --force could never get past it.
+			log_install_always('step', 'Discarding the state of an abandoned install');
+			db_execute('DELETE FROM settings WHERE name LIKE \'install_%\'');
+
+			$step = Installer::STEP_WELCOME;
+		}
 
 		if ($step == Installer::STEP_INSTALL) {
 			$install_version = read_config_option('install_version', true);
@@ -172,19 +196,38 @@ class Installer implements JsonSerializable {
 				log_install_debug('step', 'Does match: ' . clean_up_lines(var_export($this->old_cacti_version, true)));
 			}
 		} elseif ($step >= Installer::STEP_COMPLETE) {
-			$install_version = read_config_option('install_version', true);
+			$install_version = (string) read_config_option('install_version', true);
 
 			log_install_high('step', 'Previously complete: ' . clean_up_lines(var_export($install_version, true)));
 
-			if (is_install_needed($install_version)) {
+			if ($this->isFailedInstallBeingPolled($step, $install_params, read_config_option('install_error', true))) {
+				// The install page is still polling a failed run: keep the error
+				// report on screen instead of resetting the wizard underneath it.
+				$install_params = [];
+			} elseif (is_install_needed($install_version)) {
 				log_install_debug('step', 'Does not match: ' . clean_up_lines(var_export(CACTI_VERSION_FULL, true)));
 
-				$this->stepError = Installer::STEP_WELCOME;
-
 				db_execute('DELETE FROM settings WHERE name LIKE \'install_%\'');
+
+				if ($this->runtime == 'Cli') {
+					// Nobody is looking at a wizard: restart from the first step so
+					// the options given on this command line are applied.
+					$step = Installer::STEP_WELCOME;
+				} else {
+					$this->stepError = Installer::STEP_WELCOME;
+				}
 			} else {
 				$install_params = [];
 			}
+		} elseif (Installer::isStaleWizardStep((int) $step, is_install_needed(), $install_params['Runtime'] ?? 'unknown')) {
+			/* A wizard step can outlive the upgrade it belonged to, for example
+			   when the upgrade is finished with cli/upgrade_database.php.  Once
+			   no install is needed, report completion instead of reopening the
+			   wizard with its setters. */
+			log_install_medium('step', 'Discarding stale wizard step ' . clean_up_lines(var_export($step, true)));
+
+			$step           = Installer::STEP_COMPLETE;
+			$install_params = [];
 		}
 
 		log_install_high('step', 'After: ' . clean_up_lines(var_export($step, true)));
@@ -247,6 +290,81 @@ class Installer implements JsonSerializable {
 
 		log_install_debug('step', 'Error: ' . clean_up_lines(var_export($this->stepError, true)));
 		log_install_debug('step', 'Done: ' . clean_up_lines(var_export($this->stepCurrent, true)));
+	}
+
+	/**
+	 * Whether the wizard may move from the stored step to the requested one.
+	 *
+	 * A step already shown can be shown again, which covers Previous, a refresh
+	 * and the install page polling itself. Going forward follows the wizard: the
+	 * next step, the two places that skip one (the permission check goes on to
+	 * the templates and the binary locations to the tables, depending on the
+	 * mode) and the confirm step into the install. Nothing else is reachable, so
+	 * a request cannot start the install without the confirm step.
+	 *
+	 * @param int $stored    The stored install step
+	 * @param int $requested The step the request asks for
+	 *
+	 * @return bool
+	 */
+	public static function isReachableStep(int $stored, int $requested) : bool {
+		if ($requested < Installer::STEP_NONE || $requested > Installer::STEP_ERROR) {
+			return false;
+		}
+
+		if ($requested <= $stored) {
+			return true;
+		}
+
+		$forward = [$stored + 1];
+
+		if ($stored == Installer::STEP_PERMISSION_CHECK) {
+			$forward[] = Installer::STEP_TEMPLATE_INSTALL;
+		} elseif ($stored == Installer::STEP_BINARY_LOCATIONS) {
+			$forward[] = Installer::STEP_CHECK_TABLES;
+		} elseif ($stored == Installer::STEP_INSTALL_CONFIRM || $stored == Installer::STEP_INSTALL_OLDVERSION) {
+			$forward[] = Installer::STEP_INSTALL;
+		}
+
+		return in_array($requested, $forward, true);
+	}
+
+	/**
+	 * Whether a stored STEP_INSTALL can only have been left by a run that died.
+	 *
+	 * On the web the install may genuinely still be running in the background and
+	 * is told apart by its timestamps. The command line has already taken the
+	 * install process lock when it builds the installer.
+	 *
+	 * @param int    $step    The stored install step
+	 * @param string $runtime The runtime of this request
+	 *
+	 * @return bool
+	 */
+	public static function isAbandonedInstallStep(int $step, string $runtime) : bool {
+		return $step == Installer::STEP_INSTALL && $runtime == 'Cli';
+	}
+
+	/**
+	 * Whether a failed install run is being polled by the install page.
+	 *
+	 * A failed run never writes install_version, so the version check alone
+	 * would treat it as an install that is still needed and wipe the failure
+	 * report on the first poll after the background process ended. Only the
+	 * poll of the install step (the page keeps sending STEP_INSTALL while it
+	 * waits) keeps the report; a fresh page load or the command line restarts.
+	 *
+	 * @param int   $step           The stored install step
+	 * @param array $install_params The parameters of this request
+	 * @param mixed $install_error  The stored install_error setting
+	 *
+	 * @return bool
+	 */
+	private function isFailedInstallBeingPolled(int $step, array $install_params, mixed $install_error) : bool {
+		return $step == Installer::STEP_ERROR
+			&& $this->runtime != 'Cli'
+			&& ($install_params['Step'] ?? Installer::STEP_NONE) == Installer::STEP_INSTALL
+			&& !empty($install_error);
 	}
 
 	/**
@@ -404,7 +522,7 @@ class Installer implements JsonSerializable {
 				case 'Runtime':
 					break;
 				default:
-					log_install_always('badkey', "$key => $value");
+					log_install_always('badkey', 'Ignoring unknown installer option');
 			}
 		}
 	}
@@ -435,10 +553,15 @@ class Installer implements JsonSerializable {
 		$this->setAdminEmailAddress($this->getAdminEmailAddress());
 		$this->setMode($this->getMode());
 
-		log_install_high('', 'Installer::processParameters(' . clean_up_lines(json_encode($install_params)) . ')');
-
 		if (!empty($install_params)) {
 			$this->processParameters($install_params);
+
+			// The step is applied first, while the errors from the defaults still
+			// stand, and is held back to the first of them. Once the remaining
+			// parameters have resolved those errors, honour the step that was asked for.
+			if ($this->stepError === false && isset($install_params['Step']) && $this->stepCurrent != $install_params['Step']) {
+				$this->setStep((int) $install_params['Step']);
+			}
 		}
 
 		if ($this->stepError !== false && $this->stepCurrent > $this->stepError) {
@@ -506,6 +629,30 @@ class Installer implements JsonSerializable {
 		}
 
 		log_install_debug('errors-json', clean_up_lines(var_export($this->errors, true)));
+	}
+
+	/**
+	 * clearError() - forget an error that a later value has resolved
+	 *
+	 * A section left behind with no items still counts as an error for callers
+	 * that test the error list, and the step recorded for the first error would
+	 * keep sending the wizard back, so both are cleared with the last error.
+	 *
+	 * @param string $section The section the error was added to
+	 * @param string $item    The item the error was added for
+	 *
+	 * @return void
+	 */
+	private function clearError(string $section, string $item) : void {
+		unset($this->errors[$section][$item]);
+
+		if (isset($this->errors[$section]) && $this->errors[$section] === []) {
+			unset($this->errors[$section]);
+		}
+
+		if ($this->errors === []) {
+			$this->stepError = false;
+		}
 	}
 
 	/**
@@ -847,12 +994,38 @@ class Installer implements JsonSerializable {
 	 * Errors: will add an error at STEP_BINARY_WELCOME if invalid theme
 	 * was detected.
 	 */
+	/**
+	 * isStaleWizardStep() - whether a stored browser wizard step belongs to an
+	 * install or upgrade that has already finished
+	 *
+	 * @param int    $step          The stored installer step
+	 * @param bool   $installNeeded The result of is_install_needed()
+	 * @param string $runtime       The installer runtime
+	 *
+	 * @return bool True when the wizard must not accept parameters
+	 */
+	public static function isStaleWizardStep(int $step, bool $installNeeded, string $runtime) : bool {
+		return $runtime !== 'Cli' && !$installNeeded && $step < Installer::STEP_INSTALL;
+	}
+
+	/**
+	 * isInstalledThemeName() - whether a theme is a single installed theme
+	 * directory name
+	 *
+	 * @param string $theme The requested theme
+	 *
+	 * @return bool
+	 */
+	public static function isInstalledThemeName(string $theme) : bool {
+		return preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]*$/', $theme) === 1 &&
+			is_file(CACTI_PATH_INCLUDE . '/themes/' . $theme . '/main.css');
+	}
+
 	private function setTheme(string $param_theme = '') : void {
 		if ($param_theme !== '') {
 			log_install_medium('theme', 'Checking theme: ' . $param_theme);
-			$themePath = CACTI_PATH_INCLUDE . '/themes/' . $param_theme . '/main.css';
 
-			if (file_exists($themePath)) {
+			if (Installer::isInstalledThemeName($param_theme)) {
 				log_install_debug('theme', 'setTheme(): ' . $param_theme);
 				$this->theme = $param_theme;
 				set_install_config_option('install_theme', $this->theme);
@@ -964,7 +1137,7 @@ class Installer implements JsonSerializable {
 				}
 
 				if ($should_set) {
-					unset($this->errors['Paths'][$name]);
+					$this->clearError('Paths', $name);
 					set_install_config_option($name, empty($path) ? '' : $path);
 				}
 
@@ -1046,8 +1219,6 @@ class Installer implements JsonSerializable {
 
 			if (db_table_exists('automation_networks')) {
 				$row = db_fetch_row('SELECT id, enabled FROM automation_networks LIMIT 1');
-
-				log_install_debug('automation', 'Network data: ' . clean_up_lines(var_export($row, true)));
 
 				if (!empty($row)) {
 					if ($row['enabled'] == 'on') {
@@ -1152,7 +1323,6 @@ class Installer implements JsonSerializable {
 
 			$enabled = 0;
 			$network = '';
-			log_install_debug('automation', "getAutomationRange(): found '" . clean_up_lines(var_export($row, true)));
 
 			if (!empty($row)) {
 				$range = $row['subnet_range'];
@@ -1218,8 +1388,6 @@ class Installer implements JsonSerializable {
 			$options[$key] = $row['value'];
 		}
 
-		log_install_debug('snmp_options', 'Option array: ' . clean_up_lines(var_export($options, true)));
-
 		return $options;
 	}
 
@@ -1239,7 +1407,6 @@ class Installer implements JsonSerializable {
 		db_execute('DELETE FROM settings WHERE name like \'install_snmp_option_%\'');
 
 		log_install_medium('snmp_options', 'Updating snmp_options');
-		log_install_debug('snmp_options', 'Parameter data:' . clean_up_lines(var_export($param_snmp_options, true)));
 
 		$known_map = [
 			'SnmpVersion'         => 'snmp_version',
@@ -1268,8 +1435,6 @@ class Installer implements JsonSerializable {
 
 				if (array_key_exists($key, $known_snmp_options)) {
 					$bad_option = false;
-					log_install_high('snmp_options', 'snmp_option set:' . clean_up_lines(var_export($option_value, true)));
-					log_install_debug('snmp_options', "Set snmp_option: install_snmp_option_$key = $option_value");
 					set_install_config_option("install_snmp_option_$key", $option_value);
 				}
 			}
@@ -1529,7 +1694,6 @@ class Installer implements JsonSerializable {
 		db_execute("DELETE FROM settings WHERE name LIKE 'install_tp_%'");
 
 		log_install_medium('templates', 'setTemplates(): Updating templates');
-		log_install_debug('templates', 'setTemplates(): Parameter data:' . clean_up_lines(var_export($param_templates, true)));
 		log_install_debug('templates', 'setTemplates(): Template data:' . clean_up_lines(var_export($known_templates, true)));
 
 		$param_all = false;
@@ -1673,7 +1837,6 @@ class Installer implements JsonSerializable {
 		db_execute('DELETE FROM settings WHERE name like \'install_table_%\'');
 
 		log_install_medium('tables', 'setTables(): Updating Tables');
-		log_install_debug('tables', 'setTables(): Parameter data:' . clean_up_lines(var_export($param_tables, true)));
 
 		$param_all = false;
 
@@ -1922,7 +2085,7 @@ class Installer implements JsonSerializable {
 	}
 
 	public function isPre_v0_8_UpgradeNeeded() : bool {
-		return version_compare($this->old_cacti_version, '0.8.5a', '<=');
+		return $this->old_cacti_version != 'new_install' && version_compare($this->old_cacti_version, '0.8.5a', '<=');
 	}
 
 	public function hasRemoteDatabaseInfo() : bool {
@@ -1977,10 +2140,10 @@ class Installer implements JsonSerializable {
 	}
 
 	private function exitSqlNeeded() : string {
-		global $database_username, $database_default, $database_password;
+		global $database_username, $database_default;
 		$output  = Installer::sectionTitleError();
 		$output .= Installer::sectionNormal(__("You have created a new database, but have not yet imported the 'cacti.sql' file. At the command line, execute the following to continue:"));
-		$output .= Installer::sectionCode(sprintf('mysql -u %s -p %s < cacti.sql', $database_username, $database_default));
+		$output .= Installer::sectionCode(html_escape(sprintf('mysql -u %s -p %s < cacti.sql', $database_username, $database_default)));
 		$output .= Installer::sectionNormal(__('This error may also be generated if the cacti database user does not have correct permissions on the Cacti database. Please ensure that the Cacti database user has the ability to SELECT, INSERT, DELETE, UPDATE, CREATE, ALTER, DROP, INDEX on the Cacti database.'));
 		$output .= Installer::sectionNormal(__('You <b>MUST</b> also import MySQL TimeZone information into MySQL and grant the Cacti user SELECT access to the mysql.time_zone_name table'));
 
@@ -1992,7 +2155,8 @@ class Installer implements JsonSerializable {
 		}
 
 		$output .= Installer::sectionNormal(__('Then run the following within MySQL as an administrator:'));
-		$output .= Installer::sectionCode(sprintf("mysql &gt; GRANT SELECT ON mysql.time_zone_name to '%s'@'localhost' IDENTIFIED BY '%s'", $database_username, $database_password));
+		// The configured password stays out of the page; the account already exists.
+		$output .= Installer::sectionCode(html_escape(sprintf("mysql > GRANT SELECT ON mysql.time_zone_name TO '%s'@'localhost'", $database_username)));
 
 		return $output;
 	}
@@ -2032,6 +2196,8 @@ class Installer implements JsonSerializable {
 					$this->buttonNext->Text = __('Downgrade');
 				}
 
+				$this->stepNext = Installer::STEP_INSTALL;
+
 				break;
 			case Installer::STEP_PERMISSION_CHECK:
 				switch ($this->mode) {
@@ -2063,16 +2229,6 @@ class Installer implements JsonSerializable {
 						$this->stepPrevious = Installer::STEP_PERMISSION_CHECK;
 
 						break;
-				}
-
-				break;
-			case Installer::STEP_INSTALL_CONFIRM:
-				// upgrade - if user upgrades send to settings check
-				if ($this->isPre_v0_8_UpgradeNeeded()) {
-					// upgrade - if user runs old version send to upgrade-oldversion
-					$this->stepNext = Installer::STEP_INSTALL_OLDVERSION;
-				} else {
-					$this->stepNext = Installer::STEP_INSTALL;
 				}
 
 				break;
@@ -3034,10 +3190,7 @@ class Installer implements JsonSerializable {
 			$author      = (isset($p['author']) && !empty($p['author'])) ? $p['author'] : '';
 
 			if (isset($p['homepage']) && !empty($p['homepage'])) {
-				if (!str_starts_with($p['homepage'], 'http://') && strncmp($p['homepage'], 'http://', 8) !== 0) {
-					$p['homepage'] = 'https://' . $p['homepage'];
-				}
-				$homepage = '<a href="' . $p['homepage'] . '" target="_new">' . $p['homepage'] . '</a>';
+				$homepage = Installer::homepageLink($p['homepage']);
 			} else {
 				$homepage = '';
 			}
@@ -3058,6 +3211,31 @@ class Installer implements JsonSerializable {
 		$this->stepData = ['Templates' => $this->templates];
 
 		return $output;
+	}
+
+	/**
+	 * Give a template homepage a scheme when it has none.
+	 *
+	 * @param string $homepage The homepage as written in the template package
+	 *
+	 * @return string
+	 */
+	public static function homepageUrl(string $homepage) : string {
+		return preg_match('~^https?://~i', $homepage) ? $homepage : 'https://' . $homepage;
+	}
+
+	/**
+	 * Build the link for a template homepage. The value comes from the package
+	 * file, so it is escaped for both the attribute and the visible text.
+	 *
+	 * @param string $homepage The homepage as written in the template package
+	 *
+	 * @return string
+	 */
+	public static function homepageLink(string $homepage) : string {
+		$url = Installer::homepageUrl($homepage);
+
+		return '<a href="' . html_escape_attr($url) . '" target="_new" rel="noopener noreferrer">' . html_escape($url) . '</a>';
 	}
 
 	public function processStepCheckTables() : string {
@@ -3168,6 +3346,78 @@ class Installer implements JsonSerializable {
 		return $output;
 	}
 
+	/**
+	 * Describe what an upgrade from the installed version will do.
+	 *
+	 * Lists the migrations that have an upgrade file, the plugins the upgrade
+	 * will disable or integrate, the selected templates and table conversions,
+	 * and the remote data collectors that will be synchronized.
+	 *
+	 * @throws RuntimeException when any part of the plan cannot be read
+	 *
+	 * @return \Cacti\Installer\UpgradePlan
+	 */
+	public function getUpgradePlan() : \Cacti\Installer\UpgradePlan {
+		global $cacti_version_codes, $plugins_integrated;
+
+		$versions = [];
+
+		foreach (array_keys($cacti_version_codes) as $versionKey) {
+			$version = (string) $versionKey;
+
+			if (is_file(CACTI_PATH_INSTALL . '/upgrades/' . str_replace('.', '_', $version) . '.php')) {
+				$versions[] = $version;
+			}
+		}
+
+		$changes = [];
+		$plugins = db_fetch_assoc('SELECT directory FROM plugin_config WHERE status IN (1, 2)');
+
+		foreach (is_array($plugins) ? $plugins : [] as $plugin) {
+			$name = $plugin['directory'];
+
+			if (in_array($name, $plugins_integrated, true)) {
+				$changes[] = $name . ': ' . __('Integrated into Cacti');
+			} elseif (!preg_match('/^[a-zA-Z0-9_-]+$/D', $name) || !is_dir(CACTI_PATH_PLUGINS . '/' . $name) || !is_file(CACTI_PATH_PLUGINS . '/' . $name . '/setup.php') || !is_file(CACTI_PATH_PLUGINS . '/' . $name . '/INFO')) {
+				$changes[] = $name . ': ' . __('Disabled because plugin files are missing');
+			} else {
+				$info = parse_ini_file(CACTI_PATH_PLUGINS . '/' . $name . '/INFO', true);
+
+				if (!isset($info['info']['compat']) || version_compare(CACTI_VERSION, $info['info']['compat']) < 0) {
+					$changes[] = $name . ': ' . __('Disabled because the plugin is incompatible');
+				}
+			}
+		}
+
+		$templates  = db_fetch_assoc("SELECT value FROM settings WHERE name LIKE 'install_tp_%' AND value != ''");
+		$tables     = db_fetch_assoc("SELECT value FROM settings WHERE name LIKE 'install_table_%' AND value != ''");
+		$collectors = db_fetch_assoc('SELECT id FROM poller WHERE id > 1 AND disabled = ""');
+
+		if (!is_array($plugins) || !is_array($templates) || !is_array($tables) || !is_array($collectors)) {
+			throw new RuntimeException('Unable to read a complete installer upgrade plan');
+		}
+
+		return new \Cacti\Installer\UpgradePlan($this->old_cacti_version, CACTI_VERSION, $versions,
+			array_column($templates, 'value'),
+			array_column($tables, 'value'), $changes,
+			array_map('intval', array_column($collectors, 'id')));
+	}
+
+	/**
+	 * Cacti 0.8.5a and earlier ran cmd.php from cron. Every later version starts
+	 * its data collectors from poller.php.
+	 *
+	 * @return string The notice, or nothing when the old version already used poller.php.
+	 */
+	private function showCrontabNotice() : string {
+		if (!$this->isPre_v0_8_UpgradeNeeded()) {
+			return '';
+		}
+
+		return Installer::sectionTitleError(__('Important Upgrade Notice')) .
+			Installer::sectionNormal(__('Before you continue, change the crontab entry of Cacti to run %s instead of %s.', 'poller.php', 'cmd.php'));
+	}
+
 	public function processStepInstallConfirm() : string {
 		switch ($this->mode) {
 			case Installer::MODE_UPGRADE:
@@ -3199,6 +3449,20 @@ class Installer implements JsonSerializable {
 			$output .= Installer::sectionNormal(__('Your Cacti Server is almost ready.  Please check that you are happy to proceed.'));
 
 			$output .= Installer::showInstallOptions();
+
+			if ($this->mode == Installer::MODE_UPGRADE) {
+				$output .= $this->showCrontabNotice();
+				$output .= Installer::sectionTitle(__('Upgrade plan'));
+				$plan = $this->getUpgradePlan();
+
+				foreach ([__('Migrations')    => $plan->migrations, __('Device Packages') => $plan->templates,
+					__('Table Upgrades')         => $plan->tables, __('Plugin compatibility changes') => $plan->plugins,
+					__('Remote Data Collectors') => $plan->collectors] as $label => $items) {
+					$output .= Installer::sectionNormal(html_escape($label . ': ' . implode(', ', $items)));
+				}
+				$output .= Installer::sectionTitle(__('Backup and recovery'));
+				$output .= Installer::sectionNormal(__('Before upgrading, stop polling and other writes, and back up the database, configuration, plugins and RRD files. Verify that the backup can be restored. Schema changes cannot generally be rolled back as one transaction. Restore the matching database and files together if recovery is required. See docs/INSTALLER_RECOVERY.md.'));
+			}
 
 			$output .= Installer::sectionNote(
 				__('Press \'%s\' then click \'%s\' to complete the installation process after selecting your Device Templates.', $title, $button)
@@ -3457,8 +3721,12 @@ class Installer implements JsonSerializable {
 		$output    = '';
 
 		if ($this->stepCurrent == Installer::STEP_COMPLETE) {
-			$output = Installer::sectionTitle(__('Complete'));
+			$output = Installer::sectionTitle(self::getCompletionWarnings() === [] ? __('Complete') : __('Complete with warnings'));
 			$output .= Installer::sectionNormal(__('Your Cacti Server v%s has been installed/updated.  You may now start using the software.', CACTI_VERSION_FULL));
+
+			foreach (self::getCompletionWarnings() as $warning) {
+				$output .= Installer::sectionNormal(html_escape($warning));
+			}
 
 			db_execute('DELETE FROM settings WHERE name LIKE "install_%"');
 
@@ -3476,6 +3744,7 @@ class Installer implements JsonSerializable {
 			$output .= Installer::sectionNormal(__('Your Cacti Server v%s has been installed/updated with errors', CACTI_VERSION_BRIEF_FULL));
 		}
 
+		$output .= Installer::sectionNormal('<a href="report.php">' . __('Download installer report') . '</a>');
 		$output .= Installer::sectionSubTitleEnd();
 
 		$sections = [];
@@ -3611,162 +3880,13 @@ class Installer implements JsonSerializable {
 
 	// The following functions perform the leg work for installation
 
-	/**
-	 * refreshVendorDependencies() - runs composer install when the configured
-	 * composer binary reports the committed lock file is ahead of the
-	 * include/vendor tree.  A missing or failing composer is never fatal:
-	 * the vendor tree was complete enough to boot the installer, so the
-	 * outcome is logged and the install continues.
-	 */
-	private function refreshVendorDependencies() : void {
-		$composer = read_config_option('path_composer', true);
-
-		if (empty($composer) || !file_exists($composer)) {
-			return;
-		}
-
-		/* Composer refuses to run without a home for its configuration and
-		   cache.  The shared temporary directory is writable by every local
-		   user, so the fallback is a directory under the Cacti cache path that
-		   only the web server user can read or write.  That keeps the package
-		   cache in use instead of passing --no-cache, which still reads the
-		   Composer configuration from the home directory. */
-		if (getenv('COMPOSER_HOME') == '' && getenv('HOME') == '') {
-			$home = self::composerHome(CACTI_PATH_CACHE);
-
-			if ($home === false) {
-				log_install_always('', __('WARNING: Composer needs a private directory at %s that the web server user can create and own with mode 0700.  Run \'composer install --no-dev\' from the Cacti directory manually.', CACTI_PATH_CACHE . '/composer'));
-
-				return;
-			}
-
-			putenv('COMPOSER_HOME=' . $home);
-		}
-
-		$command = self::composerInstallCommand($composer);
-		$result  = $this->runCommand([...$command, '--dry-run']);
-		$check   = implode(PHP_EOL, $result['output']);
-
-		if ($result['exitCode'] !== 0) {
-			log_install_always('', __('WARNING: Composer could not be executed.  Run \'composer install\' from the Cacti directory manually and check its output.'));
-
-			return;
-		}
-
-		if (str_contains((string) $check, 'Nothing to install, update or remove')) {
-			log_install_always('', __('Composer dependencies are current, no vendor refresh needed.'));
-
-			return;
-		}
-
-		/* only a dry-run that lists package operations proves the vendor tree
-		   is stale; any other output means composer itself has a problem */
-		if (!preg_match('/Package operations: (\d+) installs?, (\d+) updates?, (\d+) removals?/', $check, $ops)) {
-			log_install_always('', __('WARNING: Composer could not determine the vendor state.  Run \'composer install\' from the Cacti directory manually and check its output.'));
-
-			return;
-		}
-
-		/* a checkout without vendor produces installs only.  Updates or
-		   removals mean the committed tree differs from the lock file; that
-		   is a repository question, not something to change during install */
-		if ($ops[1] == 0 || $ops[2] > 0 || $ops[3] > 0) {
-			log_install_always('', __('NOTE: Composer reports the vendor state as \'%s\'.  No refresh was attempted.', trim($ops[0])));
-
-			return;
-		}
-
-		// composer writes into include/vendor, or creates it under include/
-		$vendor_dir = CACTI_PATH_INCLUDE . '/vendor';
-		$write_path = is_dir($vendor_dir) ? $vendor_dir . '/' : CACTI_PATH_INCLUDE . '/';
-
-		if (!is_resource_writable($write_path)) {
-			log_install_always('', __('WARNING: Composer reports include/vendor is missing packages, but it is not writable by the web server.  Run \'composer install\' from the Cacti directory manually.'));
-
-			return;
-		}
-
-		log_install_always('', __('Refreshing Composer dependencies in include/vendor.'));
-
-		$result = $this->runCommand([...$command, '--no-progress']);
-
-		if ($result['output'] !== []) {
-			log_install_debug('composer', implode(PHP_EOL, $result['output']));
-		}
-
-		if ($result['exitCode'] !== 0 || !is_file(CACTI_PATH_INCLUDE . '/vendor/autoload.php')) {
-			log_install_always('', __('WARNING: Composer refresh did not complete.  Run \'composer install\' from the Cacti directory manually.'));
-		} else {
-			log_install_always('', __('Composer dependencies refreshed.'));
-		}
-	}
-
-	/**
-	 * Builds the composer install command for the vendor refresh.  Only the
-	 * production packages are installed, from dist archives, and Composer
-	 * plugins and package scripts do not run as the web server user.
-	 *
-	 * @param string $composer The configured composer binary.
-	 *
-	 * @return list<string> The command and its arguments, without --dry-run.
-	 */
-	private static function composerInstallCommand(string $composer) : array {
-		return [
-			$composer,
-			'install',
-			'--no-interaction',
-			'--no-dev',
-			'--no-plugins',
-			'--no-scripts',
-			'--prefer-dist',
-			'--working-dir=' . CACTI_PATH_BASE,
-		];
-	}
-
-	/**
-	 * Returns the private Composer home under the Cacti cache path, creating
-	 * it with mode 0700 when it does not exist.
-	 *
-	 * @param string $cache_path The Cacti cache directory.
-	 *
-	 * @return string|false The directory, or false when it is a link, not a
-	 *                      directory, owned by another user, or cannot be
-	 *                      restricted to its owner.
-	 */
-	private static function composerHome(string $cache_path) : string|false {
-		$home = rtrim($cache_path, '/') . '/composer';
-
-		if (!file_exists($home) && !is_link($home) && !@mkdir($home, 0700)) {
-			return false;
-		}
-
-		clearstatcache(true, $home);
-
-		if (is_link($home) || !is_dir($home)) {
-			return false;
-		}
-
-		// Windows has no owner or mode bits to check
-		if (CACTI_SERVER_OS == 'win32') {
-			return $home;
-		}
-
-		// lstat() so a link swapped in after the checks above is not followed
-		$stat = lstat($home);
-
-		if ($stat === false || ($stat['mode'] & 0170000) !== 0040000 || (function_exists('posix_geteuid') && $stat['uid'] !== posix_geteuid())) {
-			return false;
-		}
-
-		if (($stat['mode'] & 0077) !== 0 && !chmod($home, 0700)) {
-			return false;
-		}
-
-		return $home;
-	}
-
 	private function install() : void {
-		$failure = $this->mode == Installer::MODE_UPGRADE ? '' : $this->validateRequiredSchema();
+		$this->runReport = new \Cacti\Installer\RunReport();
+		$failure         = $this->runOperation('preflight', static fn () : string => implode(PHP_EOL, (new \Cacti\Installer\DependencyPreflight(CACTI_PATH_BASE))->report(static fn (string $warning) => log_install_always('', $warning))));
+
+		if ($failure === '' && $this->mode != Installer::MODE_UPGRADE) {
+			$failure = $this->validateRequiredSchema();
+		}
 
 		switch ($this->mode) {
 			case Installer::MODE_UPGRADE:
@@ -3785,40 +3905,55 @@ class Installer implements JsonSerializable {
 
 		log_install_always('', __('Starting %s Process for v%s', $which, CACTI_VERSION_FULL));
 
+		set_install_config_option('install_warnings', '');
 		$this->setProgress(Installer::PROGRESS_START);
 
 		if ($failure === '') {
-			$this->setCSRFSecret();
+			$this->runOperation('csrf', fn () => $this->setCSRFSecret());
 
-			$this->refreshVendorDependencies();
-
-			$failure = $this->convertDatabase();
+			if (!install_validate_vendor_dependencies(CACTI_PATH_BASE)) {
+				$failure = __('Production dependencies are incomplete or differ from composer.lock. Run composer install --no-dev before retrying.');
+			} else {
+				$failure = $this->convertDatabase();
+			}
 
 			if ($failure === '') {
 				if ($this->mode == Installer::MODE_POLLER) {
-					$failure = $this->installPoller();
+					$failure = $this->runOperation('poller', fn () : string => $this->installPoller());
 				} else {
 					if ($this->mode == Installer::MODE_INSTALL) {
-						$failure = $this->installTemplate();
+						$failure = $this->runOperation('templates', fn () : string => $this->installTemplate());
 
 						if ($failure === '') {
-							$failure = $this->installServer();
+							$failure = $this->runOperation('server', fn () : string => $this->installServer());
 						}
 					} elseif ($this->mode == Installer::MODE_UPGRADE) {
 						$failure = $this->upgradeDatabase();
 
 						if ($failure === '') {
-							$failure = $this->installTemplate();
+							$failure = $this->runOperation('templates', fn () : string => $this->installTemplate());
 						}
 					}
-					Installer::disableInvalidPlugins();
+
+					if ($failure === '') {
+						$this->runOperation('plugins', static fn () => Installer::disableInvalidPlugins());
+					}
 				}
 			}
 		}
 
 		if ($failure === '') {
 			$this->setDefaultTemplate();
+			$this->createRuntimeTables();
 			$failure = $this->validateRequiredSchema();
+		}
+
+		if ($failure === '' && $this->mode != Installer::MODE_POLLER) {
+			$authentication = [];
+			$failure        = $this->runOperation('authentication', static function () use (&$authentication) : string {
+				return install_verify_authentication($authentication);
+			});
+			set_install_config_option('install_warnings', (new \Cacti\Installer\CompletionWarnings())->withAuthentication($authentication)->encode());
 		}
 
 		log_install_always('', __('Finished %s Process for v%s', $which, CACTI_VERSION));
@@ -3829,7 +3964,7 @@ class Installer implements JsonSerializable {
 			// No failures so lets update the version
 			$this->setProgress(Installer::PROGRESS_VERSION_BEGIN);
 
-			if (!$this->writeInstalledVersion()) {
+			if (!$this->runOperation('version', fn () : bool => $this->writeInstalledVersion())) {
 				$failure = __('Unable to persist and verify the installed Cacti version');
 				set_install_config_option('install_error', $failure);
 			} else {
@@ -3842,7 +3977,7 @@ class Installer implements JsonSerializable {
 			// Sync the remote data collectors
 			if ($this->mode != Installer::MODE_POLLER) {
 				$this->setProgress(Installer::PROGRESS_COLLECTOR_SYNC_START);
-				Installer::fullSyncDataCollectors();
+				$this->runOperation('collectors', static fn () => Installer::fullSyncDataCollectors());
 				$this->setProgress(Installer::PROGRESS_COLLECTOR_SYNC_END);
 			}
 
@@ -3857,11 +3992,36 @@ class Installer implements JsonSerializable {
 	}
 
 	/**
+	 * Create the cacti.sql tables that Boost otherwise creates only when it runs.
+	 *
+	 * validateRequiredSchema() requires every table in cacti.sql, so a database
+	 * upgraded from a release that did not have these tables, and that has not
+	 * run Boost yet, would fail the upgrade after its version had moved on. A
+	 * failed CREATE leaves the table missing and validateRequiredSchema() then
+	 * reports it.
+	 *
+	 * @return void
+	 */
+	private function createRuntimeTables() : void {
+		// One line on purpose: this is the cacti.sql definition, kept diffable by the test
+		db_execute('CREATE TABLE IF NOT EXISTS `poller_output_boost_local_data_ids` (`local_data_id` int(10) unsigned NOT NULL default 0, `process_handler` int(10) unsigned default 0, PRIMARY KEY USING BTREE (`local_data_id`), KEY `process_handler` USING BTREE (`process_handler`)) ENGINE=MEMORY');
+	}
+
+	/**
 	 * Verify that every table declared by cacti.sql exists in the active schema.
 	 *
 	 * @return string An empty string on success, otherwise a user-facing error.
 	 */
 	private function validateRequiredSchema() : string {
+		return $this->runOperation('schema', fn () : string => $this->findSchemaFailure());
+	}
+
+	/**
+	 * Check the tables, then the columns, that cacti.sql declares.
+	 *
+	 * @return string An empty string on success, otherwise a user-facing error.
+	 */
+	private function findSchemaFailure() : string {
 		$requiredTables = get_cacti_base_tables();
 		$tableRows      = db_fetch_assoc('SELECT TABLE_NAME
 			FROM information_schema.TABLES
@@ -3870,7 +4030,7 @@ class Installer implements JsonSerializable {
 		$missingTables  = array_values(array_diff($requiredTables, $actualTables));
 
 		if ($missingTables === []) {
-			return '';
+			return install_verify_schema_columns($this->mode == Installer::MODE_UPGRADE);
 		}
 
 		$failure = __('The Cacti database schema is incomplete. Missing required tables: %s', implode(', ', $missingTables));
@@ -4077,7 +4237,6 @@ class Installer implements JsonSerializable {
 
 		$this->setProgress(Installer::PROGRESS_AUTOMATION_START);
 		$automation_row = db_fetch_row('SELECT id, enabled, subnet_range FROM automation_networks ORDER BY id LIMIT 1');
-		log_install_debug('automation', 'Automation Row:' . clean_up_lines(var_export($automation_row, true)));
 
 		if (!empty($automation_row)) {
 			log_install_always('', __(
@@ -4287,51 +4446,68 @@ class Installer implements JsonSerializable {
 	}
 
 	/**
+	 * Messages for the problems an otherwise successful run left behind.
+	 *
+	 * The installer records them in the install_warnings setting: remote data
+	 * collectors that could not be synchronized, and login providers or user
+	 * realms that need repair before the affected users can log in.
+	 *
+	 * @return list<string> translated messages, empty when there is nothing to report
+	 */
+	public static function getCompletionWarnings() : array {
+		return install_completion_messages(\Cacti\Installer\CompletionWarnings::decode((string) read_config_option('install_warnings', true)));
+	}
+
+	/**
+	 * Run one installer step and record its duration and outcome in the run report.
+	 *
+	 * A step fails when it returns false or a non-empty string, or throws; a
+	 * thrown error is recorded and then rethrown.
+	 *
+	 * @template T
+	 *
+	 * @param string        $name      operation name shown in the run report
+	 * @param callable(): T $operation the step to run
+	 *
+	 * @return T whatever the step returned
+	 */
+	private function runOperation(string $name, callable $operation) : mixed {
+		$started = hrtime(true);
+
+		try {
+			$result = $operation();
+		} catch (Throwable $error) {
+			$this->runReport?->record($name, (hrtime(true) - $started) / 1e9, false);
+			set_config_option('maintenance_lastrun_installer_report', $this->runReport?->encode() ?? '');
+
+			throw $error;
+		}
+
+		$this->runReport?->record($name, (hrtime(true) - $started) / 1e9, $result !== false && (!is_string($result) || $result === ''));
+		set_config_option('maintenance_lastrun_installer_report', $this->runReport?->encode() ?? '');
+
+		return $result;
+	}
+
+	/**
 	 * @param  list<string>                                     $command
+	 * @param  array<string, string>                            $env     Variables added to the child's environment
 	 * @return array{exitCode: int, output: array<int, string>}
 	 */
-	private function runCommand(array $command) : array {
-		$pipes     = [];
-		$errorFile = tmpfile();
-
-		if ($errorFile === false) {
-			return ['exitCode' => 127, 'output' => [__('Unable to create a temporary file for CLI errors')]];
-		}
-
-		$process = proc_open(
-			$command,
-			[
-				1 => ['pipe', 'w'],
-				2 => $errorFile,
-			],
-			$pipes,
-			null,
-			null,
-			['bypass_shell' => true]
-		);
-
-		if (!is_resource($process)) {
-			fclose($errorFile);
-
-			return ['exitCode' => 127, 'output' => [__('Unable to start the Cacti CLI process')]];
-		}
-
-		$output = stream_get_contents($pipes[1]);
-		fclose($pipes[1]);
-		$exitCode = proc_close($process);
-		rewind($errorFile);
-		$errors = stream_get_contents($errorFile);
-		fclose($errorFile);
-		$combinedOutput = ($output === false ? '' : $output) . ($errors === false ? '' : $errors);
-		$lines          = preg_split('/\R/', trim($combinedOutput));
-
-		return [
-			'exitCode' => $exitCode,
-			'output'   => is_array($lines) ? array_values(array_filter($lines, static fn (string $line) : bool => $line !== '')) : [],
-		];
+	private function runCommand(array $command, array $env = []) : array {
+		return (new \Cacti\Installer\CommandRunner())->run($command, $env);
 	}
 
 	private function convertDatabase() : string {
+		return $this->runOperation('conversion', fn () : string => $this->convertSelectedTables());
+	}
+
+	/**
+	 * Convert the tables selected in the wizard with cli/convert_tables.php.
+	 *
+	 * @return string An empty string on success, otherwise a user-facing error.
+	 */
+	private function convertSelectedTables() : string {
 		$tables   = db_fetch_assoc("SELECT name, value FROM settings WHERE name like 'install_table_%'");
 		$failures = [];
 
@@ -4379,6 +4555,9 @@ class Installer implements JsonSerializable {
 
 		$failure = DB_STATUS_SKIPPED;
 
+		// The schema check afterwards requires the columns these migrations add.
+		install_reset_recorded_columns();
+
 		$cachePrev = read_config_option('install_cache_db', true);
 		$cacheFile = tempnam(sys_get_temp_dir(), 'cdu');
 
@@ -4411,6 +4590,7 @@ class Installer implements JsonSerializable {
 
 			// check for upgrade version file, then include, check for function and execute
 			$ver_status = DB_STATUS_SKIPPED;
+			$started    = hrtime(true);
 
 			if (file_exists($upgrade_file)) {
 				log_install_always('', __('Upgrading from v%s (DB %s) to v%s', $prev_cacti_version, $orig_cacti_version, $cacti_upgrade_version));
@@ -4418,7 +4598,14 @@ class Installer implements JsonSerializable {
 				include_once($upgrade_file);
 
 				if (function_exists($upgrade_function)) {
-					call_user_func($upgrade_function);
+					try {
+						call_user_func($upgrade_function);
+					} catch (Throwable $error) {
+						$this->runReport?->record('migration', (hrtime(true) - $started) / 1e9, false, (string) $cacti_upgrade_version);
+						set_config_option('maintenance_lastrun_installer_report', $this->runReport?->encode() ?? '');
+
+						throw $error;
+					}
 					print PHP_EOL;
 					$ver_status = $this->checkDatabaseUpgrade($cacti_upgrade_version);
 				} else {
@@ -4428,7 +4615,7 @@ class Installer implements JsonSerializable {
 
 				// Only update database version if database successfully upgraded
 				if ($ver_status == DB_STATUS_SUCCESS || $ver_status == DB_STATUS_SKIPPED) {
-					if (cacti_version_compare($orig_cacti_version, $cacti_upgrade_version, '<')) {
+					if (Installer::shouldStampUpgradeVersion($orig_cacti_version, $cacti_upgrade_version)) {
 						if (!db_execute_prepared('UPDATE version SET cacti = ?', [$cacti_upgrade_version])) {
 							$ver_status = DB_STATUS_ERROR;
 						} else {
@@ -4440,6 +4627,11 @@ class Installer implements JsonSerializable {
 						$prev_cacti_version = $cacti_upgrade_version;
 					}
 				}
+			}
+
+			if (file_exists($upgrade_file)) {
+				$this->runReport?->record('migration', (hrtime(true) - $started) / 1e9, $ver_status > DB_STATUS_WARNING, (string) $cacti_upgrade_version);
+				set_config_option('maintenance_lastrun_installer_report', $this->runReport?->encode() ?? '');
 			}
 
 			if ($failure > $ver_status) {
@@ -4457,13 +4649,27 @@ class Installer implements JsonSerializable {
 			return __('One or more database upgrades failed or completed with warnings; the database version was not advanced');
 		}
 
-		if (cacti_version_compare($orig_cacti_version, $cacti_upgrade_version, '<=') &&
-			!db_execute_prepared('UPDATE version SET cacti = ?', [CACTI_VERSION_FULL])
-		) {
-			return __('Unable to persist the upgraded database version');
-		}
-
+		// The target version is stamped by install() once templates and the
+		// schema check have passed, so a failure here leaves the installer
+		// able to run the upgrade again.
 		return '';
+	}
+
+	/**
+	 * Decide whether an upgrade step may record its version in the version table.
+	 *
+	 * Intermediate versions are recorded so an interrupted upgrade resumes at the
+	 * step that failed. The running release is never recorded here: the database
+	 * would then read as current before templates and the final schema check have
+	 * run, and getMode() would report nothing left to do.
+	 *
+	 * @param string $current The version currently recorded
+	 * @param string $step    The upgrade step that just completed
+	 *
+	 * @return bool
+	 */
+	public static function shouldStampUpgradeVersion(string $current, string $step) : bool {
+		return cacti_version_compare($current, $step, '<') && cacti_version_compare($step, CACTI_VERSION, '<');
 	}
 
 	private function checkDatabaseUpgrade(string $cacti_upgrade_version) : int {
@@ -4563,8 +4769,14 @@ class Installer implements JsonSerializable {
 			set_install_config_option('install_error', $error);
 
 			if ($installer != null) {
+				$installer->setStep(Installer::STEP_ERROR);
 				$installer->addError(Installer::STEP_ERROR, 'Install', 'Exception', $error);
 			}
+		}
+
+		if ($installer instanceof self && $installer->runReport !== null) {
+			$installer->runReport->finish($completed, \Cacti\Installer\CompletionWarnings::decode((string) read_config_option('install_warnings', true)));
+			set_config_option('maintenance_lastrun_installer_report', $installer->runReport->encode());
 		}
 
 		$backgroundDone = (string) microtime(true);
@@ -4677,6 +4889,8 @@ class Installer implements JsonSerializable {
 	private static function fullSyncDataCollectors() : void {
 		// Perform full sync to complete upgrade
 		$status = install_full_sync();
+		$report = \Cacti\Installer\CompletionWarnings::decode((string) read_config_option('install_warnings', true))->withCollectors($status);
+		set_install_config_option('install_warnings', $report->encode());
 
 		if ($status['total'] == 0) {
 			log_install_always('sync', __('No Remote Data Collectors found for full synchronization'));

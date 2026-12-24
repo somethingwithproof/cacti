@@ -567,13 +567,10 @@ $data_source_types = [
 	2 => 'COUNTER',
 	3 => 'DERIVE',
 	4 => 'ABSOLUTE',
-	5 => 'COMPUTE'
+	5 => 'COMPUTE',
+	6 => 'DCOUNTER',
+	7 => 'DDERIVE'
 ];
-
-if (cacti_version_compare(get_rrdtool_version(), '1.5', '>=')) {
-	$data_source_types[6] = 'DCOUNTER';
-	$data_source_types[7] = 'DDERIVE';
-}
 
 $rrd_font_render_modes = [
 	RRD_FONT_RENDER_NORMAL  => __('Normal'),
@@ -681,7 +678,8 @@ $snmp_priv_protocols = [
 
 $banned_snmp_strings = [
 	'End of MIB',
-	'No Such'
+	'No Such',
+	'No more',
 ];
 
 $logfile_options = [
@@ -1434,10 +1432,12 @@ $user_auth_realm_filenames = [
 	'index.php'                  => 8,
 	'install.php'                => 26,
 	'step_json.php'              => 26,
+	'report.php'                 => 26,
 	'managers.php'               => 15,
 	'rrdcleaner.php'             => 15,
 	'rrdcheck.php'               => 15,
 	'settings.php'               => 15,
+	'admin_notifications.php'    => 15,
 	'links.php'                  => 15,
 	'layouts.php'                => 15,
 	'data_queries.php'           => 13,
@@ -2778,6 +2778,24 @@ $navigation = [
 		'mapping' => 'index.php:',
 		'url'     => 'settings.php',
 		'level'   => '1'
+	],
+	'admin_notifications.php:' => [
+		'title'   => __('Admin Notifications'),
+		'mapping' => 'index.php:',
+		'url'     => 'admin_notifications.php',
+		'level'   => '1'
+	],
+	'admin_notifications.php:edit' => [
+		'title'   => __('(Edit)'),
+		'mapping' => 'index.php:,admin_notifications.php:',
+		'url'     => '',
+		'level'   => '2'
+	],
+	'admin_notifications.php:actions' => [
+		'title'   => __('Actions'),
+		'mapping' => 'index.php:,admin_notifications.php:',
+		'url'     => '',
+		'level'   => '2'
 	],
 	'link.php:' => [
 		'title'   => __('External Link'),

@@ -25,6 +25,11 @@ namespace Cacti\Auth {
 	}
 
 	function db_execute_prepared($sql, $params = []) {
+		// This namespaced stub also resolves in other providers in the same Pest process.
+		if (!isset($GLOBALS['__aa_execs'])) {
+			return \db_execute_prepared($sql, $params);
+		}
+
 		$GLOBALS['__aa_execs'][] = [
 			'sql'    => preg_replace('/\s+/', ' ', trim((string) $sql)),
 			'params' => $params,
@@ -78,6 +83,10 @@ namespace {
 			return false;
 		}
 	}
+
+	afterEach(function () {
+		unset($GLOBALS['__aa_rows'], $GLOBALS['__aa_execs'], $GLOBALS['__aa_resets'], $GLOBALS['__aa_affected_queue'], $GLOBALS['__aa_last_affected']);
+	});
 
 	function aa_reset(array $rows, array $affected_queue = []): void {
 		$GLOBALS['__aa_rows']            = $rows;

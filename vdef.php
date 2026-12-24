@@ -130,6 +130,19 @@ function vdef_form_save() : void {
 			'id'     => empty($vdef_id) ? grv('id') : $vdef_id,
 		]);
 	} elseif (isrv('save_component_item')) {
+		// ================= input validation =================
+		gfrv('id');
+		gfrv('vdef_id');
+		// ====================================================
+
+		// a stale or altered form must not overwrite the row of another parent
+		if (!ierv('id') && !item_belongs_to_parent('vdef_items', (int) grv('id'), ['vdef_id' => grv('vdef_id')], __('The VDEF Item no longer exists or does not belong to this VDEF.'))) {
+			cacti_redirect('vdef.php', [
+				'action' => 'edit',
+				'id'     => grv('vdef_id'),
+			]);
+		}
+
 		$sequence = get_sequence(gfrv('id'), 'sequence', 'vdef_items', 'vdef_id=' . gfrv('vdef_id'));
 
 		$save['id']       = gfrv('id');
@@ -285,7 +298,8 @@ function vdef_form_actions() : void {
 							'method'  => 'textbox',
 							'title'   => __('Title Format'),
 							'default' => '<vdef_title>',
-							'width'   => 25
+							'width'   => 255,
+							'size'    => 30
 						]
 					]
 				]
@@ -364,12 +378,18 @@ function vdef_item_remove_confirm() : void {
 
 function vdef_item_remove() : void {
 	// ================= input validation =================
+	gfrv('id');
 	gfrv('vdef_id');
 	// ====================================================
 
+	if (!item_belongs_to_parent('vdef_items', (int) grv('id'), ['vdef_id' => grv('vdef_id')], __('The VDEF Item no longer exists or does not belong to this VDEF.'))) {
+		return;
+	}
+
 	db_execute_prepared('DELETE FROM vdef_items
-		WHERE id = ?',
-		[grv('id')]);
+		WHERE id = ?
+		AND vdef_id = ?',
+		[grv('id'), grv('vdef_id')]);
 }
 
 function vdef_item_edit() : void {
@@ -506,6 +526,10 @@ function item_movedown() : void {
 	gfrv('vdef_id');
 	// ====================================================
 
+	if (!item_belongs_to_parent('vdef_items', (int) grv('id'), ['vdef_id' => grv('vdef_id')], __('The VDEF Item no longer exists or does not belong to this VDEF.'))) {
+		return;
+	}
+
 	move_item_down('vdef_items', grv('id'), 'vdef_id=' . grv('vdef_id'));
 }
 
@@ -514,6 +538,10 @@ function item_moveup() : void {
 	gfrv('id');
 	gfrv('vdef_id');
 	// ====================================================
+
+	if (!item_belongs_to_parent('vdef_items', (int) grv('id'), ['vdef_id' => grv('vdef_id')], __('The VDEF Item no longer exists or does not belong to this VDEF.'))) {
+		return;
+	}
 
 	move_item_up('vdef_items', grv('id'), 'vdef_id=' . grv('vdef_id'));
 }
@@ -537,8 +565,9 @@ function vdef_item_dnd() : void {
 
 				db_execute_prepared('UPDATE vdef_items
 					SET sequence = ?
-					WHERE id = ?',
-					[$sequence, $vdef_id]);
+					WHERE id = ?
+					AND vdef_id = ?',
+					[$sequence, $vdef_id, grv('id')]);
 
 				$sequence++;
 			}
