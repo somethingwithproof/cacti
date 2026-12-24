@@ -33,8 +33,6 @@ jobs:
         env:
           MARIADB_ROOT_PASSWORD: root
           MARIADB_DATABASE: cacti_test
-          MARIADB_USER: cacti
-          MARIADB_PASSWORD: cacti
         ports:
           - 33061:3306
         options: >-
@@ -106,11 +104,17 @@ jobs:
           CACTI_TEST_DB_HOST: 127.0.0.1
           CACTI_TEST_DB_PORT: '33061'
           CACTI_TEST_DB_NAME: cacti_test
-          CACTI_TEST_DB_USER: cacti
-          CACTI_TEST_DB_PASS: cacti
+          # Several tests create and drop their own databases, so they need root
+          # on this disposable server.
+          CACTI_TEST_DB_USER: root
+          CACTI_TEST_DB_PASS: root
+          CACTI_PROCESS_TEST_DSN: mysql:host=127.0.0.1;port=33061
+          MYSQL_PWD: root
         run: |
           set -euo pipefail
           mkdir -p coverage
+          # Other tests copy the real Cacti tables.
+          mysql --protocol=TCP -h 127.0.0.1 -P 33061 -u root cacti_test < cacti.sql
           include/vendor/bin/pest --configuration=phpunit-sonar.xml \
             --testsuite=Unit,Integration --coverage-clover=coverage/php.xml
       - name: Start disposable native Cacti runtime
@@ -119,7 +123,7 @@ jobs:
           set -euo pipefail
           # Build before creating the HTTP worker's private output directory:
           # the runner must be able to traverse the build context itself.
-          docker compose -f docker-compose.yml -f docker-compose.coverage.yml build cacti
+          docker compose -f docker-compose.yml -f docker-compose.coverage.yml build cacti openldap
           sudo install -d -m 0700 -o 33 -g 33 ../../coverage/php-browser
           docker compose -f docker-compose.yml -f docker-compose.coverage.yml up -d --no-build
           ready=0
