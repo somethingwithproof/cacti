@@ -1106,6 +1106,13 @@ INSERT INTO `table_columns` VALUES ('rest_api_deliveries',2,'subscription_id','i
 INSERT INTO `table_columns` VALUES ('rest_api_deliveries',3,'revision','int(10) unsigned','NO','','1','');
 INSERT INTO `table_columns` VALUES ('rest_api_deliveries',4,'payload','text','NO','',NULL,'');
 INSERT INTO `table_columns` VALUES ('rest_api_deliveries',5,'created','datetime','NO','',NULL,'');
+INSERT INTO `table_columns` VALUES ('rest_api_delivery_history',1,'id','bigint(20) unsigned','NO','PRI',NULL,'auto_increment');
+INSERT INTO `table_columns` VALUES ('rest_api_delivery_history',2,'subscription_id','int(10) unsigned','NO','MUL','0','');
+INSERT INTO `table_columns` VALUES ('rest_api_delivery_history',3,'revision','int(10) unsigned','NO','','1','');
+INSERT INTO `table_columns` VALUES ('rest_api_delivery_history',4,'delivery_id','bigint(20) unsigned','NO','',NULL,'');
+INSERT INTO `table_columns` VALUES ('rest_api_delivery_history',5,'status','smallint(5) unsigned','NO','','0','');
+INSERT INTO `table_columns` VALUES ('rest_api_delivery_history',6,'payload','text','NO','',NULL,'');
+INSERT INTO `table_columns` VALUES ('rest_api_delivery_history',7,'attempted','datetime','NO','MUL',NULL,'');
 INSERT INTO `table_columns` VALUES ('rest_api_event_state',1,'kind','varchar(16)','NO','PRI',NULL,'');
 INSERT INTO `table_columns` VALUES ('rest_api_event_state',2,'object_id','int(10) unsigned','NO','PRI','0','');
 INSERT INTO `table_columns` VALUES ('rest_api_event_state',3,'state','varchar(16)','NO','','','');

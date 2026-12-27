@@ -182,6 +182,13 @@ function rest_api_write_definitions() : array {
 				'key' => ['type' => 'string', 'description' => 'The new API key. Shown this once; store it safely.'],
 			],
 		],
+		'webhookDeliveries' => [
+			'realm'   => ['rest_api_admin.php'],
+			'fields'  => [],
+			'methods' => [
+				'replay' => ['handler' => 'rest_api_delivery_replay', 'empty' => true, 'description' => 'Retry a queued failure or replay a successful delivery to the same subscription revision.'],
+			],
+		],
 		'subscriptions' => [
 			'realm'  => ['rest_api_admin.php'],
 			'fields' => [

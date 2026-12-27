@@ -2923,6 +2923,23 @@ CREATE TABLE `rest_api_deliveries` (
 ) ENGINE=InnoDB ROW_FORMAT=Dynamic COMMENT='REST API webhook events waiting to be sent';
 
 --
+-- Table structure for table `rest_api_delivery_history`
+--
+
+CREATE TABLE `rest_api_delivery_history` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `subscription_id` int(10) unsigned NOT NULL default '0',
+  `revision` int(10) unsigned NOT NULL default '1',
+  `delivery_id` bigint(20) unsigned NOT NULL,
+  `status` smallint(5) unsigned NOT NULL default '0',
+  `payload` text NOT NULL,
+  `attempted` datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `subscription_id` (`subscription_id`,`id`),
+  KEY `attempted` (`attempted`)
+) ENGINE=InnoDB ROW_FORMAT=Dynamic COMMENT='REST API webhook attempts retained for one day';
+
+--
 -- Table structure for table `rest_api_event_state`
 --
 

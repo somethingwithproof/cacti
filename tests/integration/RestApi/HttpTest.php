@@ -1045,7 +1045,11 @@ describe('HTTP: changes', function () {
 
 			expect($failing)->toMatchArray(['state' => 'failing', 'waiting' => 1, 'lastStatus' => 500, 'lastError' => 'HTTP 500']);
 
-			db_execute_prepared('UPDATE rest_api_subscriptions SET next_attempt = NOW() WHERE id = ?', [$made['json']['id']]);
+			$history = '/webhookDeliveries?filter=' . rawurlencode('subscriptionId = ' . $made['json']['id']);
+			$failure = rest_api_e2e($history)['json']['webhookDeliveries'][0];
+			expect($failure['status'])->toBe(500);
+			expect($failure)->not->toHaveKey('payload');
+			expect(rest_api_e2e('/' . $failure['name'] . ':replay', [], 'POST')['status'])->toBe(200);
 
 			expect(rest_api_webhooks_deliver(20, $sender))->toBe(1);
 
@@ -1056,6 +1060,14 @@ describe('HTTP: changes', function () {
 			expect($event)->toMatchArray(['type' => 'device.status_changed', 'name' => 'devices/' . $device['id']]);
 			expect($event['data'])->toMatchArray(['description' => 'e2e hook', 'hostname' => '192.0.2.190', 'state' => 'down', 'previousState' => 'up']);
 			expect(rest_api_e2e($name)['json'])->toMatchArray(['state' => 'active', 'waiting' => 0, 'lastStatus' => 200]);
+
+			$success = rest_api_e2e($history)['json']['webhookDeliveries'][0];
+			expect($success['status'])->toBe(200);
+			expect($success['deliveryId'])->toBe($failure['deliveryId']);
+			expect(rest_api_e2e('/' . $failure['name'] . ':replay', [], 'POST')['status'])->toBe(409);
+			expect(rest_api_e2e('/' . $success['name'] . ':replay', [], 'POST')['status'])->toBe(200);
+			expect(rest_api_webhooks_deliver(20, $sender))->toBe(1);
+			expect(json_decode($sent[2][1], true)['events'][0]['id'])->toBe($event['id']);
 
 			// a key limited to subscriptions cannot take over what a wider key subscribed to
 			$narrow = rest_api_e2e('/keys', [], 'POST', ['displayName' => 'e2e narrow', 'scopes' => 'subscriptions', 'lifetimeDays' => 1])['json'];

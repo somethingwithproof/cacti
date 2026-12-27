@@ -489,6 +489,25 @@ function rest_api_core_resources() : array {
 		'default_sort'   => 'id',
 	];
 
+	$r['webhookDeliveries'] = [
+		'title'        => 'Webhook Deliveries',
+		'schema'       => 'WebhookDelivery',
+		'description'  => 'Attempts for your current subscriptions in the last day. Payloads and receiver addresses are never returned.',
+		'realm'        => ['rest_api_admin.php'],
+		'from'         => 'rest_api_delivery_history AS d INNER JOIN rest_api_subscriptions AS s ON s.id = d.subscription_id AND s.revision = d.revision',
+		'id'           => 'd.id',
+		'where'        => 'd.attempted >= NOW() - INTERVAL 1 DAY',
+		'acl_callback' => 'rest_api_acl_own_subscriptions',
+		'fields'       => [
+			'id'              => ['sql' => 'd.id', 'type' => 'int', 'description' => 'Attempt id.'],
+			'subscription_id' => ['sql' => 'd.subscription_id', 'type' => 'int', 'description' => 'Subscription id.'],
+			'delivery_id'     => ['sql' => 'd.delivery_id', 'type' => 'int', 'description' => 'Queue entry shared by automatic retries.'],
+			'status'          => ['sql' => 'd.status', 'type' => 'int', 'description' => 'HTTP status or zero for a transport failure.'],
+			'attempted'       => ['sql' => 'd.attempted', 'type' => 'datetime', 'description' => 'Attempt time.'],
+		],
+		'default_sort' => '-id',
+	];
+
 	$r['subscriptions'] = [
 		'title'        => 'Webhook Subscriptions',
 		'schema'       => 'Subscription',

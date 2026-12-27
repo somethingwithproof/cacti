@@ -478,6 +478,11 @@ function rest_api_subscription_disable(array $row, string $reason) : void {
  * @return void
  */
 function rest_api_deliveries_drop(int $id) : void {
+	db_execute_prepared('DELETE FROM rest_api_delivery_history
+		WHERE subscription_id = ?
+		AND revision NOT IN (SELECT revision FROM rest_api_subscriptions WHERE id = ?)',
+		[$id, $id]);
+
 	db_execute_prepared('DELETE FROM rest_api_deliveries
 		WHERE subscription_id = ?
 		AND revision NOT IN (SELECT revision FROM rest_api_subscriptions WHERE id = ?)',
@@ -903,8 +908,23 @@ function rest_api_webhook_send(array $row, callable $sender) : int {
 	}
 
 	$status = $answer['status'];
+	// Only successful events need a stored copy. Failed events remain in the
+	// retry queue and a manual retry must not queue a duplicate.
+	$attempts = [];
+	$accepted = $status >= 200 && $status < 300;
 
-	if ($status >= 200 && $status < 300) {
+	foreach ($events as $event) {
+		$attempts[] = [$id, $revision, $event['id'], $status, $accepted ? $event['payload'] : ''];
+	}
+
+	if (db_execute_prepared('INSERT INTO rest_api_delivery_history
+		(subscription_id, revision, delivery_id, status, payload, attempted) VALUES '
+		. implode(',', array_fill(0, count($attempts), '(?, ?, ?, ?, ?, NOW())')), array_merge(...$attempts)) === false) {
+		// Losing diagnostics must not cause a second delivery of an accepted event.
+		cacti_log('WARNING: RESTAPI could not record webhook delivery history', false, 'RESTAPI');
+	}
+
+	if ($accepted) {
 		$ids = array_map('rest_api_int', array_column($events, 'id'));
 
 		if (db_execute_prepared('DELETE FROM rest_api_deliveries
@@ -1074,4 +1094,80 @@ function rest_api_webhook_seal(string $secret) : string {
  */
 function rest_api_webhook_open(string $sealed) : string {
 	return (string) cacti_decrypt_secret($sealed);
+}
+
+/**
+ * Retry through the ordinary worker so receiver checks, signing, backoff and
+ * key revocation apply. Only the original live key can request a replay.
+ *
+ * @param int                 $id      History id.
+ * @param array<string,mixed> $body    Request.
+ * @param array<string,mixed> $current Authorized attempt.
+ * @param array<string,mixed> $ctx     Caller.
+ *
+ * @return void
+ */
+function rest_api_delivery_replay(int $id, array $body, array $current, array $ctx) : void {
+	$user = rest_api_int($ctx['user_id']);
+	$subscription = rest_api_int($current['subscription_id']);
+	$row = rest_api_row(db_fetch_row_prepared("SELECT d.revision, d.status, COALESCE(q.payload, d.payload) AS payload, q.id AS pending
+		FROM rest_api_delivery_history AS d
+		INNER JOIN rest_api_subscriptions AS s ON s.id = d.subscription_id AND s.revision = d.revision
+		LEFT JOIN rest_api_deliveries AS q ON q.id = d.delivery_id AND q.subscription_id = s.id AND q.revision = s.revision
+		WHERE d.id = ? AND s.id = ? AND s.user_id = ? AND s.key_id = ? AND s.enabled = 'on'
+		AND d.attempted >= NOW() - INTERVAL 1 DAY", [$id, $subscription, $user, $ctx['key_id']]));
+
+	if (!$row) {
+		throw new Rest_Api_Error(404, 'DELIVERY_NOT_FOUND', 'The delivery is no longer available to this key');
+	}
+
+	$revision = rest_api_int($row['revision']);
+	$status = rest_api_int($row['status']);
+
+	$accepted = $status >= 200 && $status < 300;
+
+	if (!$accepted && empty($row['pending'])) {
+		throw new Rest_Api_Error(409, 'DELIVERY_FINISHED', 'This attempt is no longer waiting for a retry');
+	}
+
+	$payload = rest_api_str($row['payload']);
+	$event = (array) json_decode($payload, true);
+	$type = rest_api_str($event['type'] ?? '');
+	$name = rest_api_str($event['name'] ?? '');
+
+	if ($type !== 'subscription.test' || $name !== 'subscriptions/' . $subscription) {
+		$def = rest_api_event_types()[$type] ?? null;
+		$res = $def === null ? null : rest_api_resource($def['resource'], $def['plugin']);
+
+		if ($res === null || !rest_api_resource_allowed($res, $user, rest_api_str($ctx['scopes'])) || !str_starts_with($name, $res['path'] . '/')) {
+			throw new Rest_Api_Error(403, 'PERMISSION_DENIED', 'The event resource is unavailable');
+		}
+
+		$object = substr($name, strlen($res['path']) + 1);
+		rest_api_run_query($res, $user, [], [['id', 'eq', [$object]]], true);
+	}
+
+	if ($accepted) {
+		// Preserve backoff for any unrelated pending deliveries.
+		rest_api_deliveries_add([[$subscription, $revision, $payload]]);
+
+		return;
+	}
+
+	// Only the latest failure for a still queued event may expedite a retry.
+	$updated = db_execute_prepared('UPDATE rest_api_subscriptions AS s
+		INNER JOIN rest_api_deliveries AS q ON q.subscription_id = s.id AND q.revision = s.revision
+		INNER JOIN rest_api_delivery_history AS h ON h.delivery_id = q.id AND h.id = ?
+		LEFT JOIN rest_api_delivery_history AS newer ON newer.delivery_id = q.id AND newer.id > h.id
+		SET s.next_attempt = NULL
+		WHERE s.id = ? AND s.revision = ? AND q.id = ? AND newer.id IS NULL AND s.next_attempt IS NOT NULL',
+		[$id, $subscription, $revision, $row['pending']]);
+
+	if ($updated === false) {
+		throw new Rest_Api_Error(500, 'RETRY_FAILED', 'The retry could not be scheduled');
+	}
+
+	if (!db_affected_rows()) {
+		throw new Rest_Api_Error(409, 'DELIVERY_FINISHED', 'The attempt is superseded or already due');
+	}
 }

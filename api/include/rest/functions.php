@@ -1094,6 +1094,10 @@ function rest_api_maintenance(bool $force = false) : void {
 		WHERE state IN ('succeeded', 'failed', 'cancelled')
 		AND ended < DATE_SUB(NOW(), INTERVAL 7 DAY)");
 
+	db_execute_prepared('DELETE d FROM rest_api_delivery_history AS d
+		LEFT JOIN rest_api_subscriptions AS s ON s.id = d.subscription_id AND s.revision = d.revision
+		WHERE s.id IS NULL OR d.attempted < NOW() - INTERVAL 1 DAY', []);
+
 	// events nobody will send any more, and states of objects that are gone
 	db_execute('DELETE d
 		FROM rest_api_deliveries AS d
