@@ -885,8 +885,18 @@ describe('HTTP: changes', function () {
 
 			$new = rest_api_key_replace((int) $keys[0]['id'], 1);
 
-			rest_api_e2e('/' . $made[0]['name'], ['Authorization' => 'Bearer ' . $keys[0]['key']], 'PATCH', ['displayName' => 'e2e old key']);
+			$old = ['Authorization' => 'Bearer ' . $keys[0]['key']];
+
+			rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['displayName' => 'e2e old key']);
 			expect(rest_api_e2e('/' . $made[0]['name'])['json'])->toMatchArray(['displayName' => 'e2e old key', 'keyId' => $new['id']]);
+
+			// nothing the old key sets up may go on after its grace period
+			expect(rest_api_e2e_reason(rest_api_e2e('/subscriptions', $old, 'POST', ['displayName' => 'e2e late', 'url' => 'https://late.example.com/', 'events' => 'operation.finished'])))->toBe('KEY_RENEWED');
+			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['url' => 'https://late.example.com/'])))->toBe('KEY_RENEWED');
+			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['events' => 'device.status_changed'])))->toBe('KEY_RENEWED');
+			expect(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['enabled' => false])['json'])->toMatchArray(['enabled' => false, 'keyId' => $new['id']]);
+			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['enabled' => true])))->toBe('KEY_RENEWED');
+			expect(rest_api_e2e('/' . $made[0]['name'], ['Authorization' => 'Bearer ' . $new['token']], 'PATCH', ['enabled' => true])['json'])->toMatchArray(['enabled' => true, 'keyId' => $new['id']]);
 
 			// what nobody will send is removed by the hourly clean-up
 			$add(0, 9, 'evt_dead');

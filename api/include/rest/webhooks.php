@@ -181,28 +181,29 @@ function rest_api_subscription_check(string $url, string $events, array $ctx) : 
 }
 
 /**
- * The key a subscription is to belong to: the one used, or its replacement
- * when it was renewed and only works until its grace period ends.
+ * Whether a key was renewed and only works until its grace period ends.
  *
  * @param int $key_id Key of the request.
  *
- * @return int
+ * @return bool
  */
-function rest_api_subscription_key(int $key_id) : int {
-	do {
-		$next = rest_api_int(db_fetch_cell_prepared('SELECT r.id
-			FROM rest_api_keys AS k
-			INNER JOIN rest_api_keys AS r
-			ON r.id = k.rotated_to
-			WHERE k.id = ?
-			AND r.revoked = \'\'',
-			[$key_id]));
+function rest_api_subscription_key_renewed(int $key_id) : bool {
+	return !empty(db_fetch_cell_prepared('SELECT rotated_to
+		FROM rest_api_keys
+		WHERE id = ?',
+		[$key_id]));
+}
 
-		$found  = $next > $key_id;
-		$key_id = $found ? $next : $key_id;
-	} while ($found);
-
-	return $key_id;
+/**
+ * Refuse a renewed key: what it sets up would either stop with it or, given
+ * to its replacement, go on after it.
+ *
+ * @return never
+ *
+ * @throws Rest_Api_Error
+ */
+function rest_api_subscription_refuse_renewed() : never {
+	throw new Rest_Api_Error(403, 'KEY_RENEWED', 'This key was renewed; use its replacement to create a subscription, switch it on or change its url or events');
 }
 
 /**
@@ -220,6 +221,10 @@ function rest_api_subscription_create_api(array $values, array $ctx) : array {
 	$url     = rest_api_str($values['url'] ?? '');
 	$events  = rest_api_subscription_check($url, rest_api_str($values['events'] ?? ''), $ctx);
 
+	if (rest_api_subscription_key_renewed(rest_api_int($ctx['key_id']))) {
+		rest_api_subscription_refuse_renewed();
+	}
+
 	if (rest_api_int(db_fetch_cell_prepared('SELECT COUNT(*)
 		FROM rest_api_subscriptions
 		WHERE user_id = ?',
@@ -232,7 +237,7 @@ function rest_api_subscription_create_api(array $values, array $ctx) : array {
 	db_execute_prepared('INSERT INTO rest_api_subscriptions
 		(user_id, key_id, name, url, events, secret, enabled, created)
 		VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
-		[$user_id, rest_api_subscription_key(rest_api_int($ctx['key_id'])), rest_api_str($values['display_name'] ?? ''), $url, $events, rest_api_webhook_seal($key), ($values['enabled'] ?? true) ? 'on' : '']);
+		[$user_id, rest_api_int($ctx['key_id']), rest_api_str($values['display_name'] ?? ''), $url, $events, rest_api_webhook_seal($key), ($values['enabled'] ?? true) ? 'on' : '']);
 
 	$id = rest_api_int(db_fetch_insert_id());
 
@@ -244,7 +249,7 @@ function rest_api_subscription_create_api(array $values, array $ctx) : array {
 /**
  * Change a subscription.
  *
- * It belongs to the key that changed it last.  That key must be able to read
+ * It belongs to the key that changed it last, unless that one was renewed.  That key must be able to read
  * the events itself, or a key limited to subscriptions could have another
  * key's events sent to an address of its own.
  *
@@ -267,7 +272,17 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 		? rest_api_subscription_check($url, rest_api_str($new['events'] ?? ''), $ctx)
 		: rest_api_str($new['events'] ?? '');
 
-	$key_id  = rest_api_subscription_key(rest_api_int($ctx['key_id']));
+	$key_id = rest_api_int($ctx['key_id']);
+
+	if (rest_api_subscription_key_renewed($key_id)) {
+		if ($url !== rest_api_str($current['url'] ?? '') || $events !== rest_api_str($current['events'] ?? '') || ($enabled && empty($current['enabled']))) {
+			rest_api_subscription_refuse_renewed();
+		}
+
+		// it may rename it or switch it off, but not take it back from the replacement
+		$key_id = rest_api_int($current['key_id'] ?? 0);
+	}
+
 	$enabled = $enabled ? 'on' : '';
 
 	// first the revision, while the row still has its old values: what waits was made for those
