@@ -3991,6 +3991,22 @@ $settings['api'] = [
 		'max_length'    => '3',
 		'size'          => '4',
 	],
+	'rest_api_webhooks_header' => [
+		'friendly_name' => __('Webhooks'),
+		'method'        => 'spacer',
+	],
+	'rest_api_webhook_allow_http' => [
+		'friendly_name' => __('Allow Unencrypted Webhooks'),
+		'description'   => __('When unchecked, events are only sent to https addresses.'),
+		'method'        => 'checkbox',
+		'default'       => '',
+	],
+	'rest_api_webhook_private_network' => [
+		'friendly_name' => __('Allow Webhooks to Private Networks'),
+		'description'   => __('When checked, events may be sent to a host on a private or loopback address. Link-local and other reserved addresses stay blocked.'),
+		'method'        => 'checkbox',
+		'default'       => '',
+	],
 	'rest_api_plugins_header' => [
 		'friendly_name' => __('Plugin Resources'),
 		'method'        => 'spacer',

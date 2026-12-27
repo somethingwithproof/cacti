@@ -1131,6 +1131,10 @@ if ($poller_id == 1) {
 	rest_api_poller_bottom();
 
 	api_plugin_hook('poller_bottom');
+
+	// after the plugins, so a threshold that thold checks there is sent in the same run
+	rest_api_webhooks_poller_bottom();
+
 	bad_index_check($mibs);
 	host_status_cache_check();
 	poller_heartbeat_check();

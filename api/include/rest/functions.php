@@ -767,6 +767,17 @@ function rest_api_acl_own_keys(int $user_id) : string {
 }
 
 /**
+ * ACL of the subscriptions collection: a caller only ever sees its own subscriptions.
+ *
+ * @param int $user_id Caller.
+ *
+ * @return string SQL condition.
+ */
+function rest_api_acl_own_subscriptions(int $user_id) : string {
+	return 's.user_id = ' . $user_id;
+}
+
+/**
  * ACL of the operations collection: REST API administrators see every
  * operation, others only their own.
  *
@@ -1082,6 +1093,27 @@ function rest_api_maintenance(bool $force = false) : void {
 	db_execute("DELETE FROM rest_api_operations
 		WHERE state IN ('succeeded', 'failed', 'cancelled')
 		AND ended < DATE_SUB(NOW(), INTERVAL 7 DAY)");
+
+	// events nobody will send any more, and states of objects that are gone
+	db_execute('DELETE d
+		FROM rest_api_deliveries AS d
+		LEFT JOIN rest_api_subscriptions AS s
+		ON s.id = d.subscription_id
+		WHERE s.id IS NULL
+		OR d.created < DATE_SUB(NOW(), INTERVAL 2 DAY)');
+
+	foreach (['device' => 'host', 'operation' => 'rest_api_operations', 'threshold' => 'thold_data'] as $kind => $table) {
+		if ($kind !== 'threshold' || db_table_exists($table)) {
+			db_execute_prepared('DELETE e
+				FROM rest_api_event_state AS e
+				LEFT JOIN ' . $table . ' AS o
+				ON o.id = e.object_id
+				WHERE e.kind = ?
+				AND e.object_id > 0
+				AND o.id IS NULL',
+				[$kind]);
+		}
+	}
 
 	// write locks left by a request that died
 	db_execute('DELETE FROM rest_api_locks

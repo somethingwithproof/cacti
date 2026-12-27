@@ -2909,6 +2909,30 @@ CREATE TABLE `rest_api_buckets` (
 ) ENGINE=InnoDB ROW_FORMAT=Dynamic COMMENT='REST API token buckets (system, user, failed auth per IP)';
 
 --
+-- Table structure for table `rest_api_deliveries`
+--
+
+CREATE TABLE `rest_api_deliveries` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `subscription_id` int(10) unsigned NOT NULL default '0',
+  `payload` text NOT NULL,
+  `created` datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `subscription_id` (`subscription_id`,`id`)
+) ENGINE=InnoDB ROW_FORMAT=Dynamic COMMENT='REST API webhook events waiting to be sent';
+
+--
+-- Table structure for table `rest_api_event_state`
+--
+
+CREATE TABLE `rest_api_event_state` (
+  `kind` varchar(16) NOT NULL,
+  `object_id` int(10) unsigned NOT NULL default '0',
+  `state` varchar(16) NOT NULL default '',
+  PRIMARY KEY (`kind`,`object_id`)
+) ENGINE=InnoDB ROW_FORMAT=Dynamic COMMENT='REST API webhooks: the state of each object when it was last compared';
+
+--
 -- Table structure for table `rest_api_keys`
 --
 
@@ -3007,6 +3031,33 @@ CREATE TABLE `rest_api_requests` (
   PRIMARY KEY (`key_id`,`request_id`),
   KEY `created` (`created`)
 ) ENGINE=InnoDB ROW_FORMAT=Dynamic COMMENT='REST API write requests by retry key (Idempotency-Key, AIP-155)';
+
+--
+-- Table structure for table `rest_api_subscriptions`
+--
+
+CREATE TABLE `rest_api_subscriptions` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `user_id` int(10) unsigned NOT NULL default '0',
+  `key_id` int(10) unsigned NOT NULL default '0',
+  `name` varchar(64) NOT NULL default '',
+  `url` varchar(1024) NOT NULL default '',
+  `events` varchar(255) NOT NULL default '',
+  `secret` varchar(255) NOT NULL default '',
+  `enabled` char(2) NOT NULL default 'on',
+  `disabled_reason` varchar(255) NOT NULL default '',
+  `failures` int(10) unsigned NOT NULL default '0',
+  `failing_since` datetime DEFAULT NULL,
+  `next_attempt` datetime DEFAULT NULL,
+  `last_attempt` datetime DEFAULT NULL,
+  `last_success` datetime DEFAULT NULL,
+  `last_status` smallint(5) unsigned NOT NULL default '0',
+  `last_error` varchar(255) NOT NULL default '',
+  `created` datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `user_id` (`user_id`),
+  KEY `key_id` (`key_id`)
+) ENGINE=InnoDB ROW_FORMAT=Dynamic COMMENT='REST API webhook subscriptions';
 
 --
 -- Table structure for table `rest_api_usage`

@@ -766,6 +766,69 @@ describe('HTTP: changes', function () {
 		rest_api_e2e('/devices/' . $device['id'] . '?force=true', [], 'DELETE');
 	});
 
+	it('sends an administrator a signed event when a device they may see changes status', function () {
+		$made = rest_api_e2e('/subscriptions', [], 'POST', ['displayName' => 'e2e hook', 'url' => 'https://hooks.example.com/cacti', 'events' => 'device.status_changed,operation.finished']);
+
+		expect($made['status'])->toBe(200);
+		expect($made['json']['signingKey'])->toStartWith('whsec_');
+
+		$name   = '/' . $made['json']['name'];
+		$device = rest_api_e2e('/devices', [], 'POST', ['description' => 'e2e hook', 'hostname' => '192.0.2.190', 'availabilityMethod' => 0])['json'];
+		$sent   = [];
+		$sender = function (string $url, array $headers, string $body) use (&$sent): array {
+			$sent[] = [$headers, $body];
+
+			return ['status' => count($sent) === 1 ? 500 : 200, 'error' => ''];
+		};
+
+		try {
+			expect(rest_api_e2e($name)['json'])->not->toHaveKey('signingKey')->toMatchArray(['state' => 'active', 'waiting' => 0]);
+			expect(rest_api_e2e($name, [], 'PATCH', ['url' => 'https://10.0.0.1/'])['status'])->toBe(400);
+
+			// the first look at every device is not news
+			rest_api_events_collect();
+			db_execute_prepared('UPDATE host SET status = 3 WHERE id = ?', [$device['id']]);
+			rest_api_events_collect();
+			db_execute_prepared('DELETE FROM rest_api_deliveries WHERE subscription_id = ?', [$made['json']['id']]);
+			db_execute_prepared('UPDATE host SET status = 1 WHERE id = ?', [$device['id']]);
+
+			expect(rest_api_events_collect())->toBe(1);
+			expect(rest_api_events_collect())->toBe(0);
+
+			expect(rest_api_webhooks_deliver(20, $sender))->toBe(0);
+
+			$failing = rest_api_e2e($name)['json'];
+
+			expect($failing)->toMatchArray(['state' => 'failing', 'waiting' => 1, 'lastStatus' => 500, 'lastError' => 'HTTP 500']);
+
+			db_execute_prepared('UPDATE rest_api_subscriptions SET next_attempt = NOW() WHERE id = ?', [$made['json']['id']]);
+
+			expect(rest_api_webhooks_deliver(20, $sender))->toBe(1);
+
+			[$headers, $body] = $sent[1];
+			$event            = json_decode($body, true)['events'][0];
+
+			expect($headers)->toContain('X-Cacti-Signature-256: sha256=' . hash_hmac('sha256', $body, $made['json']['signingKey']));
+			expect($event)->toMatchArray(['type' => 'device.status_changed', 'name' => 'devices/' . $device['id']]);
+			expect($event['data'])->toMatchArray(['description' => 'e2e hook', 'hostname' => '192.0.2.190', 'state' => 'down', 'previousState' => 'up']);
+			expect(rest_api_e2e($name)['json'])->toMatchArray(['state' => 'active', 'waiting' => 0, 'lastStatus' => 200]);
+
+			// a key limited to subscriptions cannot take over what a wider key subscribed to
+			$narrow = rest_api_e2e('/keys', [], 'POST', ['displayName' => 'e2e narrow', 'scopes' => 'subscriptions', 'lifetimeDays' => 1])['json'];
+
+			expect(rest_api_e2e_reason(rest_api_e2e($name, ['Authorization' => 'Bearer ' . $narrow['key']], 'PATCH', ['url' => 'https://other.example.com/'])))->toBe('SCOPE_ESCALATION');
+
+			db_execute_prepared('DELETE FROM rest_api_keys WHERE id = ?', [$narrow['id']]);
+			expect(rest_api_e2e($name . ':test', [], 'POST')['status'])->toBe(200);
+		} finally {
+			expect(rest_api_e2e($name, [], 'DELETE')['status'])->toBe(200);
+			expect((int) db_fetch_cell_prepared('SELECT COUNT(*) FROM rest_api_deliveries WHERE subscription_id = ?', [$made['json']['id']]))->toBe(0);
+
+			db_execute('DELETE FROM rest_api_event_state');
+			rest_api_e2e('/devices/' . $device['id'] . '?force=true', [], 'DELETE');
+		}
+	});
+
 	it('acts on a disabled device through its site while the user hides disabled devices', function () {
 		$site   = rest_api_e2e('/sites', [], 'POST', ['displayName' => 'e2e hidden'])['json'];
 		$device = rest_api_e2e('/devices', [], 'POST', ['description' => 'e2e hidden', 'hostname' => '192.0.2.195', 'availabilityMethod' => 0, 'siteId' => $site['id'], 'disabled' => true])['json'];

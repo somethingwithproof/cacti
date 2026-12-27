@@ -579,6 +579,12 @@ function rest_api_key_replace(int $key_id, int $by) : array|false {
 			[$new['id'], $by, 'renewed', $key_id]);
 	}
 
+	// webhooks made with the old key go on with the new one
+	db_execute_prepared('UPDATE rest_api_subscriptions
+		SET key_id = ?
+		WHERE key_id = ?',
+		[$new['id'], $key_id]);
+
 	rest_api_audit('key.renew', (int) $old['user_id'], $key_id, $by, ['new_key_id' => $new['id']]);
 
 	return $new;

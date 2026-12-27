@@ -193,6 +193,16 @@ if (isset($opts['run-operations'])) {
 
 	print 'Operations finished: ' . rest_api_operations_worker(300) . PHP_EOL;
 
+	rest_api_webhooks_poller_bottom(['operation.finished']);
+
+	exit(0);
+}
+
+if (isset($opts['deliver-events'])) {
+	require_once(CACTI_PATH_LIBRARY . '/poller.php');
+
+	print 'Events delivered: ' . rest_api_webhooks_worker(300) . PHP_EOL;
+
 	exit(0);
 }
 
@@ -213,6 +223,7 @@ function rest_api_cli_usage() : void {
 	print '       rest_api.php --maintenance     Run the hourly housekeeping now' . PHP_EOL;
 	print '       rest_api.php --docs            Print the column reference as Markdown' . PHP_EOL;
 	print '       rest_api.php --run-operations  Run queued long-running operations now' . PHP_EOL;
+	print '       rest_api.php --deliver-events  Send waiting webhook events now' . PHP_EOL;
 	print '       rest_api.php --version' . PHP_EOL;
 }
 

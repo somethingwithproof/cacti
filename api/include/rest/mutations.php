@@ -182,6 +182,26 @@ function rest_api_write_definitions() : array {
 				'key' => ['type' => 'string', 'description' => 'The new API key. Shown this once; store it safely.'],
 			],
 		],
+		'subscriptions' => [
+			'realm'  => ['rest_api_admin.php'],
+			'fields' => [
+				'display_name' => ['type' => 'string', 'required' => true, 'max' => 64, 'description' => 'Name.'],
+				'url'          => ['type' => 'string', 'required' => true, 'max' => 1024, 'description' => 'Address the events are sent to. HTTPS and a public address, unless the administrator allows more.'],
+				'events'       => ['type' => 'string', 'required' => true, 'max' => 255, 'description' => 'Events to send, comma separated: ' . implode(', ', array_keys(rest_api_event_types())) . '. The key making the request must be able to read their objects.'],
+				'enabled'      => ['type' => 'bool', 'default' => true, 'description' => 'False stops collecting and drops the events that wait. True also starts one again that Cacti switched off.'],
+			],
+			'create'  => 'rest_api_subscription_create_api',
+			'update'  => 'rest_api_subscription_update_api',
+			'delete'  => 'rest_api_subscription_delete_api',
+			'methods' => [
+				'test' => ['handler' => 'rest_api_subscription_test_api', 'description' => 'Send a subscription.test event at once. The result is in last_status and last_error.'],
+			],
+			// these change with every delivery
+			'etag_ignore'  => ['state', 'waiting', 'failures', 'failing_since', 'next_attempt', 'last_attempt', 'last_success', 'last_status', 'last_error'],
+			'create_extra' => [
+				'signing_key' => ['type' => 'string', 'description' => 'Key the events are signed with. Shown this once; store it safely.'],
+			],
+		],
 		'operations' => [
 			'realm'   => ['rest_api.php'],
 			'fields'  => [],

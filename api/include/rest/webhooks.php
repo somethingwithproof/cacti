@@ -1,0 +1,889 @@
+<?php
+/*
+ +-------------------------------------------------------------------------+
+ | Copyright (C) 2004-2026 The Cacti Group                                 |
+ |                                                                         |
+ | This program is free software; you can redistribute it and/or           |
+ | modify it under the terms of the GNU General Public License             |
+ | as published by the Free Software Foundation; either version 2          |
+ | of the License, or (at your option) any later version.                  |
+ |                                                                         |
+ | This program is distributed in the hope that it will be useful,         |
+ | but WITHOUT ANY WARRANTY; without even the implied warranty of          |
+ | MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the           |
+ | GNU General Public License for more details.                            |
+ +-------------------------------------------------------------------------+
+ | Cacti: The Complete RRDTool-based Graphing Solution                     |
+ +-------------------------------------------------------------------------+
+ | This code is designed, written, and maintained by the Cacti Group. See  |
+ | about.php and/or the AUTHORS file for specific developer information.   |
+ +-------------------------------------------------------------------------+
+ | http://www.cacti.net/                                                   |
+ +-------------------------------------------------------------------------+
+*/
+
+use Cacti\Http\AddressGuard;
+
+/*
+ * Webhooks: subscriptions of administrators to changes in Cacti.
+ *
+ * The poller compares the state of devices, thresholds and operations with
+ * the state it saw last and queues an event for every subscriber that may see
+ * the object.  A background worker sends the queue, so a slow receiver never
+ * holds up polling.
+ */
+
+// more than this many events waiting for one receiver: the oldest are dropped
+define('REST_API_DELIVERY_LIMIT', 10000);
+
+// subscriptions one account may have
+define('REST_API_SUBSCRIPTION_LIMIT', 20);
+
+// events in one request to a receiver, and objects in one lookup
+define('REST_API_EVENT_BATCH', 100);
+
+/**
+ * The events a subscription can name.
+ *
+ * Each compares a state column with the state seen last: from, where and
+ * state are SQL over the alias "o".  known says a state seen for the first
+ * time is news in itself, as a finished operation is; a new device is not.
+ *
+ * @return array<string,array{kind:string,resource:string,plugin:string,from:string,where:string,state:string,known:bool,mask:string,states:array<int|string,string>,description:string}>
+ */
+function rest_api_event_types() : array {
+	return [
+		'device.status_changed' => [
+			'kind'        => 'device',
+			'resource'    => 'devices',
+			'plugin'      => '',
+			'from'        => 'host',
+			'where'       => "o.deleted = '' AND o.disabled = ''",
+			'state'       => 'o.status',
+			'known'       => false,
+			'mask'        => 'id,description,hostname,site_id',
+			'states'      => [0 => 'unknown', 1 => 'down', 2 => 'recovering', 3 => 'up'],
+			'description' => 'A device went down, is recovering or came up.',
+		],
+		'threshold.state_changed' => [
+			'kind'        => 'threshold',
+			'resource'    => 'thresholds',
+			'plugin'      => 'thold',
+			'from'        => 'thold_data',
+			'where'       => "o.thold_enabled = 'on'",
+			'state'       => 'o.thold_alert',
+			'known'       => false,
+			'mask'        => 'id,display_name,host_id,device,local_graph_id,lastread',
+			'states'      => [0 => 'normal', 1 => 'low', 2 => 'high'],
+			'description' => 'A threshold was breached or returned to normal (thold plugin).',
+		],
+		'operation.finished' => [
+			'kind'        => 'operation',
+			'resource'    => 'operations',
+			'plugin'      => '',
+			'from'        => 'rest_api_operations',
+			'where'       => "o.state IN ('succeeded', 'failed', 'cancelled')",
+			'state'       => 'o.state',
+			'known'       => true,
+			'mask'        => '',
+			'states'      => [],
+			'description' => 'A long-running operation succeeded, failed or was cancelled.',
+		],
+	];
+}
+
+/**
+ * Normalise a list of event names.
+ *
+ * @param string $events Comma separated names.
+ *
+ * @return string|false Sorted, comma separated; false for an empty list or an unknown name.
+ */
+function rest_api_events_normalize(string $events) : string|false {
+	$names = array_unique(array_filter(array_map('trim', explode(',', $events)), fn (string $name) : bool => $name !== ''));
+
+	if ($names === [] || array_diff($names, array_keys(rest_api_event_types())) !== []) {
+		return false;
+	}
+
+	sort($names);
+
+	return implode(',', $names);
+}
+
+/**
+ * Why an address cannot receive events.
+ *
+ * A name is only resolved, and its addresses checked, when something is sent.
+ *
+ * @param string $url Address.
+ *
+ * @return string '' when it can.
+ */
+function rest_api_webhook_url_error(string $url) : string {
+	$parts = preg_match('/^[\x21-\x7e]{1,1024}$/D', $url) ? parse_url($url) : false;
+
+	if ($parts === false || empty($parts['host']) || empty($parts['scheme'])) {
+		return 'must be a complete URL such as https://hooks.example.com/cacti';
+	}
+
+	$allowed = rest_api_setting('rest_api_webhook_allow_http') === 'on' ? ['https', 'http'] : ['https'];
+
+	if (!in_array(strtolower($parts['scheme']), $allowed, true)) {
+		return 'must start with https://';
+	}
+
+	if (isset($parts['user']) || isset($parts['pass']) || isset($parts['fragment'])) {
+		return 'may not contain a user name, a password or a #fragment';
+	}
+
+	return rest_api_webhook_host_allowed($parts['host']) ? '' : 'must be a public address, unless the administrator allows private networks';
+}
+
+/**
+ * Check what a subscription is about to be saved with.
+ *
+ * @param string              $url    Address.
+ * @param string              $events Comma separated event names.
+ * @param array<string,mixed> $ctx    Caller.
+ *
+ * @return string The normalised event names.
+ *
+ * @throws Rest_Api_Error
+ */
+function rest_api_subscription_check(string $url, string $events, array $ctx) : string {
+	$error = rest_api_webhook_url_error($url);
+
+	if ($error !== '') {
+		throw new Rest_Api_Error(400, 'INVALID_VALUE', 'url ' . $error, ['field' => 'url'], [], 'url');
+	}
+
+	$types = rest_api_event_types();
+	$names = rest_api_events_normalize($events);
+
+	if ($names === false) {
+		throw new Rest_Api_Error(400, 'INVALID_VALUE', 'events must be a comma separated list of: ' . implode(', ', array_keys($types)), ['field' => 'events'], [], 'events');
+	}
+
+	foreach (explode(',', $names) as $name) {
+		$res = rest_api_resource($types[$name]['resource'], $types[$name]['plugin']);
+
+		if ($res === null) {
+			throw new Rest_Api_Error(400, 'EVENT_UNAVAILABLE', $name . ' needs the ' . $types[$name]['plugin'] . ' plugin and its resources in this API', ['field' => 'events'], [], 'events');
+		}
+
+		if (!rest_api_scope_allows(rest_api_str($ctx['scopes'] ?? '*'), $res['scope'])) {
+			throw new Rest_Api_Error(403, 'SCOPE_ESCALATION', 'This key may not read ' . $res['path'] . ', so it cannot subscribe to ' . $name, ['scope' => $res['scope']], [], 'events');
+		}
+	}
+
+	return $names;
+}
+
+/**
+ * Create a subscription.
+ *
+ * @param array<string,mixed> $values Values.
+ * @param array<string,mixed> $ctx    Caller.
+ *
+ * @return array{id:int,extra:array<string,string>}
+ *
+ * @throws Rest_Api_Error
+ */
+function rest_api_subscription_create_api(array $values, array $ctx) : array {
+	$user_id = rest_api_int($ctx['user_id']);
+	$url     = rest_api_str($values['url'] ?? '');
+	$events  = rest_api_subscription_check($url, rest_api_str($values['events'] ?? ''), $ctx);
+
+	if (rest_api_int(db_fetch_cell_prepared('SELECT COUNT(*)
+		FROM rest_api_subscriptions
+		WHERE user_id = ?',
+		[$user_id])) >= REST_API_SUBSCRIPTION_LIMIT) {
+		throw new Rest_Api_Error(400, 'SUBSCRIPTION_LIMIT_REACHED', 'An account can have at most ' . REST_API_SUBSCRIPTION_LIMIT . ' subscriptions', ['limit' => REST_API_SUBSCRIPTION_LIMIT]);
+	}
+
+	$key = 'whsec_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+
+	db_execute_prepared('INSERT INTO rest_api_subscriptions
+		(user_id, key_id, name, url, events, secret, enabled, created)
+		VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
+		[$user_id, rest_api_int($ctx['key_id']), rest_api_str($values['display_name'] ?? ''), $url, $events, rest_api_webhook_seal($key), ($values['enabled'] ?? true) ? 'on' : '']);
+
+	return ['id' => rest_api_int(db_fetch_insert_id()), 'extra' => ['signing_key' => $key]];
+}
+
+/**
+ * Change a subscription.
+ *
+ * It belongs to the key that changed it last.  That key must be able to read
+ * the events itself, or a key limited to subscriptions could have another
+ * key's events sent to an address of its own.
+ *
+ * @param int                 $id      Subscription id.
+ * @param array<string,mixed> $values  Changed values.
+ * @param array<string,mixed> $current Current resource.
+ * @param array<string,mixed> $ctx     Caller.
+ *
+ * @return void
+ *
+ * @throws Rest_Api_Error
+ */
+function rest_api_subscription_update_api(int $id, array $values, array $current, array $ctx) : void {
+	$new = $values + $current;
+	$url = rest_api_str($new['url'] ?? '');
+
+	// one that is only switched off need not be valid any more
+	$enabled = !empty($new['enabled']);
+	$events  = $enabled || isset($values['url']) || isset($values['events'])
+		? rest_api_subscription_check($url, rest_api_str($new['events'] ?? ''), $ctx)
+		: rest_api_str($new['events'] ?? '');
+
+	db_execute_prepared('UPDATE rest_api_subscriptions
+		SET name = ?, url = ?, events = ?, enabled = ?, key_id = ?,
+			failures = 0, failing_since = NULL, next_attempt = NULL, disabled_reason = \'\'
+		WHERE id = ?
+		AND user_id = ?',
+		[rest_api_str($new['display_name'] ?? ''), $url, $events, $enabled ? 'on' : '', rest_api_int($ctx['key_id']), $id, rest_api_int($ctx['user_id'])]);
+
+	if (!$enabled) {
+		rest_api_deliveries_drop($id);
+	}
+}
+
+/**
+ * Delete a subscription and what still waits for it.
+ *
+ * @param int                 $id      Subscription id.
+ * @param array<string,mixed> $params  Query parameters.
+ * @param array<string,mixed> $current Current resource.
+ * @param array<string,mixed> $ctx     Caller.
+ *
+ * @return void
+ */
+function rest_api_subscription_delete_api(int $id, array $params, array $current, array $ctx) : void {
+	db_execute_prepared('DELETE FROM rest_api_subscriptions
+		WHERE id = ?
+		AND user_id = ?',
+		[$id, rest_api_int($ctx['user_id'])]);
+
+	rest_api_deliveries_drop($id);
+}
+
+/**
+ * Send a test event to a subscription.
+ *
+ * @param int                 $id      Subscription id.
+ * @param array<string,mixed> $body    Request body.
+ * @param array<string,mixed> $current Current resource.
+ * @param array<string,mixed> $ctx     Caller.
+ *
+ * @return void
+ *
+ * @throws Rest_Api_Error
+ */
+function rest_api_subscription_test_api(int $id, array $body, array $current, array $ctx) : void {
+	if (empty($current['enabled'])) {
+		throw new Rest_Api_Error(400, 'SUBSCRIPTION_DISABLED', 'The subscription is switched off; set enabled to true first');
+	}
+
+	rest_api_deliveries_add([[$id, rest_api_event_document('subscription.test', 'subscriptions/' . $id, [])]]);
+
+	// now, even while it waits to retry a failure
+	db_execute_prepared('UPDATE rest_api_subscriptions
+		SET next_attempt = NULL
+		WHERE id = ?',
+		[$id]);
+
+	rest_api_webhooks_kick();
+}
+
+/**
+ * Enabled subscriptions whose owner and key may still use the API.
+ *
+ * One whose key was revoked, expired or deleted is switched off.  One whose
+ * owner is disabled, blocked or no administrator any more is left alone, and
+ * works again when they are.
+ *
+ * @param string $and Extra SQL condition.
+ *
+ * @return array<int,RestApiRow>
+ */
+function rest_api_subscriptions_live(string $and = '') : array {
+	$rows = rest_api_rows(db_fetch_assoc('SELECT s.*, k.id AS found_key, k.scopes, k.revoked, k.expires, k.grace_until,
+		u.enabled AS user_enabled, l.blocked
+		FROM rest_api_subscriptions AS s
+		LEFT JOIN rest_api_keys AS k
+		ON k.id = s.key_id
+		LEFT JOIN user_auth AS u
+		ON u.id = s.user_id
+		LEFT JOIN rest_api_user_limits AS l
+		ON l.user_id = s.user_id
+		WHERE s.enabled = \'on\' ' . $and . '
+		ORDER BY s.id'));
+
+	return array_values(array_filter($rows, function (array $row) : bool {
+		$status = empty($row['found_key']) ? 'deleted' : rest_api_key_status($row);
+
+		if (in_array($status, ['deleted', 'revoked', 'expired'], true)) {
+			rest_api_subscription_disable($row, 'The API key it was made with is ' . $status);
+
+			return false;
+		}
+
+		$user_id = rest_api_int($row['user_id']);
+
+		return ($row['user_enabled'] ?? '') === 'on' && ($row['blocked'] ?? '') !== 'on'
+			&& rest_api_user_can_use_api($user_id) && rest_api_user_is_admin($user_id);
+	}));
+}
+
+/**
+ * Switch a subscription off and drop what waits for it.
+ *
+ * @param RestApiRow $row    Subscription.
+ * @param string     $reason Shown to its owner.
+ *
+ * @return void
+ */
+function rest_api_subscription_disable(array $row, string $reason) : void {
+	$id = rest_api_int($row['id']);
+
+	db_execute_prepared("UPDATE rest_api_subscriptions
+		SET enabled = '', disabled_reason = ?
+		WHERE id = ?",
+		[mb_substr($reason, 0, 255), $id]);
+
+	rest_api_deliveries_drop($id);
+
+	cacti_log('WARNING: RESTAPI switched off webhook subscription ' . $id . ': ' . $reason, false, 'RESTAPI');
+}
+
+/**
+ * Drop the events waiting for a subscription.
+ *
+ * @param int $id Subscription id.
+ *
+ * @return void
+ */
+function rest_api_deliveries_drop(int $id) : void {
+	db_execute_prepared('DELETE FROM rest_api_deliveries
+		WHERE subscription_id = ?',
+		[$id]);
+}
+
+/**
+ * Queue events.
+ *
+ * @param array<int,array{0:int,1:string}> $rows Subscription id and event.
+ *
+ * @return void
+ *
+ * @throws RuntimeException
+ */
+function rest_api_deliveries_add(array $rows) : void {
+	foreach (array_chunk($rows, REST_API_EVENT_BATCH) as $chunk) {
+		if (db_execute_prepared('INSERT INTO rest_api_deliveries
+			(subscription_id, payload, created)
+			VALUES ' . implode(', ', array_fill(0, count($chunk), '(?, ?, NOW())')),
+			array_merge(...$chunk)) === false) {
+			throw new RuntimeException('events could not be queued');
+		}
+	}
+}
+
+/**
+ * One event as it is sent.
+ *
+ * @param string              $type Event name.
+ * @param string              $name Resource name of the object.
+ * @param array<string,mixed> $data What is known about it.
+ *
+ * @return string JSON.
+ */
+function rest_api_event_document(string $type, string $name, array $data) : string {
+	return rest_api_response_body([
+		'id'          => 'evt_' . bin2hex(random_bytes(16)),
+		'type'        => $type,
+		'create_time' => gmdate('Y-m-d\TH:i:s\Z'),
+		'name'        => $name,
+		'data'        => $data === [] ? new stdClass() : $data,
+	]);
+}
+
+/**
+ * Compare states with the last ones seen and queue an event for each change.
+ *
+ * @param array<string>|null $only Event names to look at, null for all.
+ *
+ * @return int Events queued.
+ */
+function rest_api_events_collect(?array $only = null) : int {
+	if (!rest_api_webhooks_active()) {
+		return 0;
+	}
+
+	$live = rest_api_subscriptions_live();
+
+	// states kept from an earlier subscription would turn into old news later
+	if ($live === []) {
+		db_execute('DELETE FROM rest_api_event_state');
+
+		return 0;
+	}
+
+	try {
+		$lock = rest_api_write_lock('events', 5.0, 300);
+	} catch (Rest_Api_Error) {
+		// another process is doing the same
+		return 0;
+	}
+
+	$queued = 0;
+
+	try {
+		foreach (rest_api_event_types() as $type => $def) {
+			if ($only !== null && !in_array($type, $only, true)) {
+				continue;
+			}
+
+			$res         = rest_api_resource($def['resource'], $def['plugin']);
+			$subscribers = array_filter($live, fn (array $row) : bool => in_array($type, explode(',', rest_api_str($row['events'])), true));
+
+			if ($res === null || $subscribers === []) {
+				db_execute_prepared('DELETE FROM rest_api_event_state
+					WHERE kind = ?',
+					[$def['kind']]);
+			} else {
+				$queued += rest_api_events_collect_type($type, $def, $res, $subscribers);
+			}
+		}
+
+		if ($queued > 0) {
+			rest_api_deliveries_trim();
+		}
+	} finally {
+		rest_api_write_unlock('events', $lock);
+	}
+
+	return $queued;
+}
+
+/**
+ * Queue the changes of one kind of object.
+ *
+ * @param string                                                                                                                                                                                              $type        Event name.
+ * @param array{kind:string,resource:string,plugin:string,from:string,where:string,state:string,known:bool,mask:string,states:array<int|string,string>,description:string} $def         Event definition.
+ * @param RestApiResource                                                                                                                                                                                     $res         Resource of the objects.
+ * @param array<int,RestApiRow>                                                                                                                                                                               $subscribers Subscriptions to it.
+ *
+ * @return int Events queued.
+ */
+function rest_api_events_collect_type(string $type, array $def, array $res, array $subscribers) : int {
+	// without the marker nothing was compared before, so everything would look like a change
+	$first = empty(db_fetch_cell_prepared('SELECT state
+		FROM rest_api_event_state
+		WHERE kind = ?
+		AND object_id = 0',
+		[$def['kind']]));
+
+	$queued = 0;
+	$after  = 0;
+	$limit  = 500;
+
+	do {
+		$rows = rest_api_rows(db_fetch_assoc_prepared('SELECT o.id, ' . $def['state'] . ' AS state, e.state AS previous
+			FROM ' . $def['from'] . ' AS o
+			LEFT JOIN rest_api_event_state AS e
+			ON e.kind = ?
+			AND e.object_id = o.id
+			WHERE ' . $def['where'] . '
+			AND o.id > ?
+			AND (e.state IS NULL OR e.state != ' . $def['state'] . ')
+			ORDER BY o.id
+			LIMIT ' . $limit,
+			[$def['kind'], $after]));
+
+		if ($rows === []) {
+			break;
+		}
+
+		$after   = rest_api_int(end($rows)['id']);
+		$changes = $first ? [] : array_filter($rows, fn (array $row) : bool => $def['known'] || $row['previous'] !== null);
+
+		if ($changes !== []) {
+			$events = rest_api_events_for($type, $def, $res, array_values($changes), $subscribers);
+
+			rest_api_deliveries_add($events);
+
+			$queued += count($events);
+		}
+
+		$states = [];
+
+		foreach ($rows as $row) {
+			array_push($states, $def['kind'], rest_api_int($row['id']), rest_api_str($row['state']));
+		}
+
+		rest_api_event_states_save($states);
+	} while (count($rows) === $limit);
+
+	if ($first) {
+		rest_api_event_states_save([$def['kind'], 0, 'on']);
+	}
+
+	return $queued;
+}
+
+/**
+ * Remember states.
+ *
+ * @param array<int,int|string> $values Kind, object id and state of each, one after the other.
+ *
+ * @return void
+ */
+function rest_api_event_states_save(array $values) : void {
+	db_execute_prepared('INSERT INTO rest_api_event_state
+		(kind, object_id, state)
+		VALUES ' . implode(', ', array_fill(0, intdiv(count($values), 3), '(?, ?, ?)')) . '
+		ON DUPLICATE KEY UPDATE state = VALUES(state)',
+		$values);
+}
+
+/**
+ * The events each subscriber gets for a list of changes: those of objects
+ * its owner may see and its key may read.
+ *
+ * @param string                                                                                                                                                           $type        Event name.
+ * @param array{kind:string,resource:string,plugin:string,from:string,where:string,state:string,known:bool,mask:string,states:array<int|string,string>,description:string} $def         Event definition.
+ * @param RestApiResource                                                                                                                                                  $res         Resource of the objects.
+ * @param array<int,RestApiRow>                                                                                                                                            $changes     Id, state and previous state.
+ * @param array<int,RestApiRow>                                                                                                                                            $subscribers Subscriptions.
+ *
+ * @return array<int,array{0:int,1:string}> Subscription id and event.
+ */
+function rest_api_events_for(string $type, array $def, array $res, array $changes, array $subscribers) : array {
+	$readers = [];
+
+	foreach ($subscribers as $row) {
+		if (rest_api_resource_allowed($res, rest_api_int($row['user_id']), rest_api_str($row['scopes']))) {
+			$readers[rest_api_int($row['user_id'])][] = rest_api_int($row['id']);
+		}
+	}
+
+	$changes = array_column($changes, null, 'id');
+	$text    = fn (mixed $state) : string => $def['states'][rest_api_str($state)] ?? rest_api_str($state);
+	$size    = max(1, min(REST_API_EVENT_BATCH, rest_api_page_size_limits()['max']));
+	$events  = [];
+
+	foreach ($readers as $user_id => $subscriptions) {
+		foreach (array_chunk(array_keys($changes), $size) as $ids) {
+			$params  = ['page_size' => (string) $size] + ($def['mask'] === '' ? [] : ['read_mask' => $def['mask']]);
+			$objects = rest_api_run_query($res, $user_id, $params, [['id', 'in', $ids]])['data'];
+
+			foreach (is_array($objects) ? $objects : [] as $object) {
+				$name   = is_array($object) ? rest_api_str($object['name'] ?? '') : '';
+				$change = $changes[(int) substr($name, (int) strrpos($name, '/') + 1)] ?? null;
+
+				if (!is_array($object) || $change === null) {
+					continue;
+				}
+
+				$data = is_array($object['metadata'] ?? null) ? $object['metadata'] : $object;
+
+				unset($data['name'], $data['@type']);
+
+				$data['state'] = $text($change['state']);
+
+				if ($change['previous'] !== null) {
+					$data['previous_state'] = $text($change['previous']);
+				}
+
+				$event = rest_api_event_document($type, $name, $data);
+
+				foreach ($subscriptions as $id) {
+					$events[] = [$id, $event];
+				}
+			}
+		}
+	}
+
+	return $events;
+}
+
+/**
+ * Drop the oldest events of subscriptions that have too many waiting.
+ *
+ * @return void
+ */
+function rest_api_deliveries_trim() : void {
+	$rows = rest_api_rows(db_fetch_assoc_prepared('SELECT subscription_id, COUNT(*) AS waiting
+		FROM rest_api_deliveries
+		GROUP BY subscription_id
+		HAVING COUNT(*) > ?',
+		[REST_API_DELIVERY_LIMIT]));
+
+	foreach ($rows as $row) {
+		$over = rest_api_int($row['waiting']) - REST_API_DELIVERY_LIMIT;
+
+		db_execute_prepared('DELETE FROM rest_api_deliveries
+			WHERE subscription_id = ?
+			ORDER BY id
+			LIMIT ' . $over,
+			[$row['subscription_id']]);
+
+		cacti_log('WARNING: RESTAPI dropped the ' . $over . ' oldest events waiting for webhook subscription ' . rest_api_int($row['subscription_id']), false, 'RESTAPI');
+	}
+}
+
+/**
+ * Seconds to wait before trying a failing receiver again.
+ *
+ * @param int $failures Failures in a row before this one.
+ *
+ * @return int
+ */
+function rest_api_webhook_retry_delay(int $failures) : int {
+	return min(3600, 60 * 2 ** min($failures, 6));
+}
+
+/**
+ * Send waiting events until none is due or the time is up.
+ *
+ * Every receiver gets one request in turn, so a busy one cannot keep the
+ * others waiting.
+ *
+ * @param int           $budget Seconds.
+ * @param callable|null $sender Sends one request, for tests.
+ *
+ * @return int Events delivered.
+ *
+ * @throws RuntimeException
+ */
+function rest_api_webhooks_deliver(int $budget = 300, ?callable $sender = null) : int {
+	$start     = time();
+	$delivered = 0;
+
+	do {
+		$due = rest_api_subscriptions_live('AND (s.next_attempt IS NULL OR s.next_attempt <= NOW())
+			AND EXISTS (SELECT 1 FROM rest_api_deliveries AS d WHERE d.subscription_id = s.id)');
+
+		foreach ($due as $row) {
+			if (time() - $start >= $budget) {
+				return $delivered;
+			}
+
+			$delivered += rest_api_webhook_send($row, $sender ?? 'rest_api_webhook_post');
+		}
+	} while ($due !== []);
+
+	return $delivered;
+}
+
+/**
+ * Send one request to a receiver and record how it went.
+ *
+ * @param RestApiRow $row    Subscription.
+ * @param callable   $sender Sends the request.
+ *
+ * @return int Events delivered.
+ *
+ * @throws RuntimeException
+ */
+function rest_api_webhook_send(array $row, callable $sender) : int {
+	$id     = rest_api_int($row['id']);
+	$secret = rest_api_webhook_open(rest_api_str($row['secret']));
+
+	if ($secret === '') {
+		rest_api_subscription_disable($row, 'Its signing key cannot be read; delete it and create it again');
+
+		return 0;
+	}
+
+	$events = rest_api_rows(db_fetch_assoc_prepared('SELECT id, payload
+		FROM rest_api_deliveries
+		WHERE subscription_id = ?
+		ORDER BY id
+		LIMIT ' . REST_API_EVENT_BATCH,
+		[$id]));
+
+	if ($events === []) {
+		return 0;
+	}
+
+	$url    = rest_api_str($row['url']);
+	$error  = rest_api_webhook_url_error($url);
+	$answer = ['status' => 0, 'error' => 'The address ' . $error];
+
+	if ($error === '') {
+		// put together from the stored events, so what is signed is what is sent
+		$body = '{"subscription":' . json_encode('subscriptions/' . $id, JSON_UNESCAPED_SLASHES) . ',"sendTime":"' . gmdate('Y-m-d\TH:i:s\Z') . '","events":[' . implode(',', array_column($events, 'payload')) . ']}';
+
+		/** @var array{status:int,error:string} $answer */
+		$answer = $sender($url, [
+			'Content-Type: application/json',
+			'User-Agent: Cacti-Webhook/1.0',
+			'X-Cacti-Signature-256: sha256=' . hash_hmac('sha256', $body, $secret),
+		], $body);
+	}
+
+	$status = $answer['status'];
+
+	if ($status >= 200 && $status < 300) {
+		$ids = array_map('rest_api_int', array_column($events, 'id'));
+
+		if (db_execute_prepared('DELETE FROM rest_api_deliveries
+			WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')',
+			$ids) === false) {
+			throw new RuntimeException('delivered events could not be removed from the queue');
+		}
+
+		db_execute_prepared("UPDATE rest_api_subscriptions
+			SET failures = 0, failing_since = NULL, next_attempt = NULL,
+				last_attempt = NOW(), last_success = NOW(), last_status = ?, last_error = ''
+			WHERE id = ?",
+			[$status, $id]);
+
+		return count($ids);
+	}
+
+	$error = mb_substr($answer['error'] !== '' ? $answer['error'] : 'HTTP ' . $status, 0, 200);
+
+	db_execute_prepared('UPDATE rest_api_subscriptions
+		SET failures = failures + 1, failing_since = COALESCE(failing_since, NOW()), next_attempt = NOW() + INTERVAL ? SECOND,
+			last_attempt = NOW(), last_status = ?, last_error = ?
+		WHERE id = ?',
+		[rest_api_webhook_retry_delay(rest_api_int($row['failures'])), $status, $error, $id]);
+
+	if ($status === 410) {
+		rest_api_subscription_disable($row, 'The receiver answered 410 Gone');
+	} elseif (!empty($row['failing_since']) && strtotime(rest_api_str($row['failing_since'])) < time() - 86400) {
+		rest_api_subscription_disable($row, 'Deliveries failed for 24 hours: ' . $error);
+	}
+
+	return 0;
+}
+
+/**
+ * Send waiting events, one worker at a time.
+ *
+ * @param int $budget Seconds.
+ *
+ * @return int Events delivered.
+ */
+function rest_api_webhooks_worker(int $budget = 300) : int {
+	if (!rest_api_webhooks_active() || !register_process_start('rest_api', 'webhooks', 0, 600)) {
+		return 0;
+	}
+
+	try {
+		return rest_api_webhooks_deliver($budget);
+	} finally {
+		unregister_process('rest_api', 'webhooks', 0, (int) getmypid());
+	}
+}
+
+/**
+ * Start the worker in the background.  One that finds another running ends
+ * at once; what is left then waits for the next poller run.
+ *
+ * @return void
+ */
+function rest_api_webhooks_kick() : void {
+	global $config;
+
+	$php = rest_api_str(read_config_option('path_php_binary'));
+
+	if ($php !== '' && function_exists('exec_background')) {
+		exec_background($php, '-q ' . cacti_escapeshellarg($config['base_path'] . '/cli/rest_api.php') . ' --deliver-events');
+	}
+}
+
+/**
+ * Queue what changed and start the worker when something is due.  A failure
+ * is logged, never passed on to the poller.
+ *
+ * @param array<string>|null $only Event names to look at, null for all.
+ *
+ * @return void
+ */
+function rest_api_webhooks_poller_bottom(?array $only = null) : void {
+	try {
+		rest_api_events_collect($only);
+
+		if (rest_api_webhooks_active() && !empty(db_fetch_cell("SELECT 1
+			FROM rest_api_deliveries AS d
+			INNER JOIN rest_api_subscriptions AS s
+			ON s.id = d.subscription_id
+			WHERE s.enabled = 'on'
+			AND (s.next_attempt IS NULL OR s.next_attempt <= NOW())
+			LIMIT 1"))) {
+			rest_api_webhooks_kick();
+		}
+	} catch (Throwable $e) {
+		cacti_log('WARNING: RESTAPI webhooks failed: ' . $e->getMessage(), false, 'RESTAPI');
+	}
+}
+
+/**
+ * Whether events are collected and sent at all.
+ *
+ * @return bool
+ */
+function rest_api_webhooks_active() : bool {
+	return rest_api_str(read_config_option('api_enabled')) === 'on';
+}
+
+/**
+ * Whether the host of an address may be used.  A name passes; what it
+ * resolves to is checked by cacti_http() when something is sent.
+ *
+ * @param string $host Host from parse_url().
+ *
+ * @return bool
+ */
+function rest_api_webhook_host_allowed(string $host) : bool {
+	return filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) === false
+		|| AddressGuard::safeAddresses($host, null, rest_api_setting('rest_api_webhook_private_network') === 'on') !== [];
+}
+
+/**
+ * Send one request.
+ *
+ * @param string        $url     Address.
+ * @param array<string> $headers Headers.
+ * @param string        $body    JSON.
+ *
+ * @return array{status:int,error:string}
+ */
+function rest_api_webhook_post(string $url, array $headers, string $body) : array {
+	$answer = cacti_http('POST', $url, [
+		'body'                    => $body,
+		'headers'                 => $headers,
+		'timeout'                 => 10,
+		'private_network_origins' => rest_api_setting('rest_api_webhook_private_network') === 'on' ? [AddressGuard::origin($url)] : [],
+	]);
+
+	return ['status' => $answer['status'], 'error' => $answer['error']];
+}
+
+/**
+ * Encrypt a signing key for the database.
+ *
+ * @param string $secret Signing key.
+ *
+ * @return string
+ */
+function rest_api_webhook_seal(string $secret) : string {
+	return cacti_encrypt_secret($secret);
+}
+
+/**
+ * Decrypt a signing key.
+ *
+ * @param string $sealed Value from the database.
+ *
+ * @return string '' when it cannot be read.
+ */
+function rest_api_webhook_open(string $sealed) : string {
+	return (string) cacti_decrypt_secret($sealed);
+}

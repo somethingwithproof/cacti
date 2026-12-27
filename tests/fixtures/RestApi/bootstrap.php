@@ -193,7 +193,7 @@ if (!function_exists('db_execute_prepared')) {
 	function db_execute_prepared($sql, $params = [], $log = true, $db_conn = false) {
 		$GLOBALS['rest_api_test_sql'][] = [$sql, $params];
 
-		return true;
+		return isset($GLOBALS['rest_api_test_db']['execute']) ? ($GLOBALS['rest_api_test_db']['execute'])($sql) : true;
 	}
 }
 
@@ -438,6 +438,19 @@ if (!function_exists('rest_api_test_reset')) {
 if (!function_exists('cacti_secret_key')) {
 	function cacti_secret_key() {
 		return $GLOBALS['rest_api_test_secret_key'] ?? str_repeat('k', 32);
+	}
+}
+
+if (!function_exists('cacti_encrypt_secret')) {
+	function cacti_encrypt_secret($plaintext) {
+		return base64_encode(hash_hmac('sha256', $plaintext, cacti_secret_key(), true) . strrev($plaintext));
+	}
+
+	function cacti_decrypt_secret($ciphertext) {
+		$raw   = (string) base64_decode($ciphertext, true);
+		$plain = strrev(substr($raw, 32));
+
+		return $plain !== '' && hash_equals(hash_hmac('sha256', $plain, cacti_secret_key(), true), substr($raw, 0, 32)) ? $plain : false;
 	}
 }
 

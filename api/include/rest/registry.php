@@ -489,6 +489,36 @@ function rest_api_core_resources() : array {
 		'default_sort'   => 'id',
 	];
 
+	$r['subscriptions'] = [
+		'title'        => 'Webhook Subscriptions',
+		'schema'       => 'Subscription',
+		'description'  => 'Addresses that are sent an event when a device changes status, a threshold changes state or an operation finishes. For administrators, who see their own. Events are sent by the poller, signed with the key returned by Create, and tried again when a receiver fails; after 24 hours of failures the subscription is switched off. A subscription belongs to the API key that changed it last, and stops with it.',
+		'realm'        => ['rest_api_admin.php'],
+		'from'         => 'rest_api_subscriptions AS s',
+		'id'           => 's.id',
+		'acl_callback' => 'rest_api_acl_own_subscriptions',
+		'fields'       => [
+			'id'              => ['sql' => 's.id',              'type' => 'int',      'description' => 'Subscription id.'],
+			'display_name'    => ['sql' => 's.name',            'type' => 'string',   'description' => 'Name.', 'search' => true],
+			'url'             => ['sql' => 's.url',             'type' => 'string',   'description' => 'Address the events are sent to.', 'ops' => []],
+			'events'          => ['sql' => 's.events',          'type' => 'string',   'description' => 'Events it gets, comma separated: ' . implode(', ', array_keys(rest_api_event_types())) . '.'],
+			'enabled'         => ['sql' => "s.enabled = 'on'",  'type' => 'bool',     'description' => 'True while events are collected and sent.'],
+			'state'           => ['sql' => "CASE WHEN s.enabled != 'on' THEN 'disabled' WHEN s.failures > 0 THEN 'failing' ELSE 'active' END", 'type' => 'string', 'description' => 'active, failing (events wait and are sent again later) or disabled.', 'enum' => ['active', 'failing', 'disabled'], 'ops' => ['eq', 'in']],
+			'disabled_reason' => ['sql' => 's.disabled_reason', 'type' => 'string',   'description' => 'Why Cacti switched it off; empty when Cacti did not.', 'ops' => []],
+			'key_id'          => ['sql' => 's.key_id',          'type' => 'int',      'description' => 'Key it belongs to.', 'link' => 'keys'],
+			'waiting'         => ['sql' => '(SELECT COUNT(*) FROM rest_api_deliveries AS d WHERE d.subscription_id = s.id)', 'type' => 'int', 'description' => 'Events not delivered yet.', 'ops' => [], 'sort' => false],
+			'failures'        => ['sql' => 's.failures',        'type' => 'int',      'description' => 'Failed requests in a row.'],
+			'failing_since'   => ['sql' => 's.failing_since',   'type' => 'datetime', 'description' => 'First of those failures.'],
+			'next_attempt'    => ['sql' => 's.next_attempt',    'type' => 'datetime', 'description' => 'When a failing receiver is tried again.'],
+			'last_attempt'    => ['sql' => 's.last_attempt',    'type' => 'datetime', 'description' => 'Last request to the receiver.'],
+			'last_success'    => ['sql' => 's.last_success',    'type' => 'datetime', 'description' => 'Last request the receiver accepted.'],
+			'last_status'     => ['sql' => 's.last_status',     'type' => 'int',      'description' => 'HTTP status of the last request, 0 when there was no answer.'],
+			'last_error'      => ['sql' => 's.last_error',      'type' => 'string',   'description' => 'Why the last request failed.', 'ops' => []],
+			'created'         => ['sql' => 's.created',         'type' => 'datetime', 'description' => 'Creation time.'],
+		],
+		'default_sort' => 'id',
+	];
+
 	$r['operations'] = [
 		'title'        => 'Operations',
 		'schema'       => 'Operation',
