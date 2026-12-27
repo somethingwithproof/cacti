@@ -185,7 +185,7 @@ describe('subscriptions', function () {
 
 		[$sql, $params] = rest_api_test_statements('UPDATE rest_api_subscriptions')[0];
 
-		expect($sql)->toContain('key_id = ?')->toContain('failures = 0')->toContain('failing_since = NULL')->toContain('AND user_id = ?');
+		expect($sql)->toContain('key_id = ?')->toContain('failures = 0')->toContain('failing_since = NULL')->toContain('next_attempt = NULL')->toContain('AND user_id = ?');
 		expect($params)->toContain(12, 'https://other.example.com/');
 	});
 
@@ -219,6 +219,12 @@ describe('subscriptions', function () {
 		rest_api_key_replace(9, 1);
 
 		expect(rest_api_test_statements('UPDATE rest_api_subscriptions')[0][1])->toBe([10, 9]);
+
+		// before the old key stops, or a run in between would switch them off
+		$order = array_column($GLOBALS['rest_api_test_sql'], 0);
+		$at    = fn (string $needle): int => (int) array_key_first(array_filter($order, fn (string $sql): bool => str_contains($sql, $needle)));
+
+		expect($at('UPDATE rest_api_subscriptions'))->toBeLessThan($at('SET rotated_to'));
 	});
 });
 
@@ -245,7 +251,7 @@ describe('event collection', function () {
 
 		expect(rest_api_events_collect())->toBe(0);
 		expect(rest_api_test_statements('INSERT INTO rest_api_deliveries'))->toBe([]);
-		expect(rest_api_test_statements('INSERT INTO rest_api_event_state')[0][1])->toBe(['device', 5, '1']);
+		expect(rest_api_test_statements('INSERT INTO rest_api_event_state')[0][1])->toBe(['device']);
 		expect(rest_api_test_statements('INSERT INTO rest_api_event_state')[1][1])->toBe(['device', 0, 'on']);
 	});
 
@@ -273,6 +279,28 @@ describe('event collection', function () {
 
 		expect($order[0])->toContain('rest_api_deliveries');
 		expect($order[1])->toContain('rest_api_event_state');
+	});
+
+	it('goes on with the other events when one kind cannot be read', function () use ($down) {
+		rest_api_test_event_db([rest_api_test_subscription(['events' => 'device.status_changed,operation.finished'])], $down);
+
+		$rows                                 = $GLOBALS['rest_api_test_db']['assoc'];
+		$GLOBALS['rest_api_test_db']['assoc'] = function (string $sql) use ($rows): array {
+			if (str_contains($sql, 'FROM host AS h')) {
+				throw new RuntimeException('no such column');
+			}
+
+			if (str_contains($sql, 'FROM rest_api_operations AS o') && !str_contains($sql, 'AS previous')) {
+				return [['id' => 5, 'verb' => 'device.reindex', 'target' => 'devices/5', 'state' => 'succeeded', 'result' => '']];
+			}
+
+			return $rows($sql);
+		};
+
+		expect(rest_api_events_collect())->toBe(1);
+		expect(json_decode(rest_api_test_statements('INSERT INTO rest_api_deliveries')[0][1][2], true)['type'])->toBe('operation.finished');
+		expect(array_column(array_column(rest_api_test_statements('INSERT INTO rest_api_event_state'), 1), 0))->toBe(['operation']);
+		expect(implode("\n", $GLOBALS['rest_api_test_log']))->toContain('could not collect device.status_changed events: no such column');
 	});
 
 	it('leaves out an object the owner may not see', function () use ($down) {
@@ -323,9 +351,13 @@ describe('event collection', function () {
 
 		$GLOBALS['rest_api_test_sql'] = [];
 
-		foreach ([['user_enabled' => ''], ['blocked' => 'on']] as $with) {
-			rest_api_test_event_db([rest_api_test_subscription($with)], $down, $seen);
+		foreach ([[['user_enabled' => ''], []], [['blocked' => 'on'], []], [[], [31]], [[], [30]]] as $i => [$with, $denied]) {
+			$GLOBALS['rest_api_test_denied_realms'] = $denied;
 
+			// realms are looked up once per user
+			rest_api_test_event_db([rest_api_test_subscription(['user_id' => 90 + $i] + $with)], $down, $seen);
+
+			expect(rest_api_subscriptions_live())->toBe([]);
 			expect(rest_api_events_collect())->toBe(0);
 		}
 
@@ -360,7 +392,7 @@ describe('delivery', function () {
 		$GLOBALS['rest_api_test_turn']        = 0;
 		$GLOBALS['rest_api_test_db']['assoc'] = function (string $sql) use ($subscription): array {
 			if (str_contains($sql, 'FROM rest_api_subscriptions')) {
-				return $GLOBALS['rest_api_test_turn']++ === 0 ? [$subscription] : [];
+				return $GLOBALS['rest_api_test_turn']++ < 2 ? [$subscription] : [];
 			}
 
 			return [['id' => 21, 'payload' => '{"id":"evt_1"}'], ['id' => 22, 'payload' => '{"id":"evt_2"}']];
@@ -404,6 +436,8 @@ describe('delivery', function () {
 	});
 
 	it('gives up after a day of failures, or at once when the receiver is gone', function (array $with, int $status, string $reason) use ($deliver) {
+		$GLOBALS['rest_api_test_db']['cell'] = fn (string $sql): int => str_contains($sql, 'failing_since < NOW() - INTERVAL 1 DAY') ? 1 : 0;
+
 		$deliver(rest_api_test_subscription($with), ['status' => $status, 'error' => '']);
 
 		expect(rest_api_test_statements("SET enabled = ''")[0][1])->toBe([$reason, 3, 5]);
@@ -432,6 +466,30 @@ describe('delivery', function () {
 		$GLOBALS['rest_api_test_db']['execute'] = fn (string $sql): bool => !str_contains($sql, 'DELETE FROM rest_api_deliveries');
 
 		expect(fn () => $deliver(rest_api_test_subscription(), ['status' => 200, 'error' => '']))->toThrow(RuntimeException::class);
+	});
+
+	it('stops when a failure cannot be recorded, instead of trying again at once', function () use ($deliver) {
+		$GLOBALS['rest_api_test_db']['execute'] = fn (string $sql): bool => !str_contains($sql, 'failures = failures + 1');
+
+		expect(fn () => $deliver(rest_api_test_subscription(), ['status' => 500, 'error' => '']))->toThrow(RuntimeException::class);
+	});
+
+	it('does not send to a private address after the setting was switched off', function () use ($deliver) {
+		$subscription = rest_api_test_subscription(['url' => 'https://10.0.0.5/']);
+
+		expect($deliver($subscription, ['status' => 200, 'error' => '']))->toBe([]);
+
+		$GLOBALS['rest_api_test_settings']['rest_api_webhook_private_network'] = 'on';
+
+		expect($deliver($subscription, ['status' => 200, 'error' => '']))->toHaveCount(1);
+	});
+
+	it('frees its place when it is done', function () {
+		$GLOBALS['rest_api_test_registry'] = true;
+
+		rest_api_webhooks_worker(5);
+
+		expect($GLOBALS['rest_api_test_calls'])->toContain(['unregister_process', 'rest_api', 'webhooks', 0]);
 	});
 
 	it('runs one worker at a time, and only when something is due', function () {

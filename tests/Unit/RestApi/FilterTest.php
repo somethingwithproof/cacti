@@ -273,6 +273,7 @@ describe('handler hints', function () {
 
 	it('adds required conditions to a parsed filter', function () {
 		expect(rest_api_filter_with(null, []))->toBeNull();
+		expect(rest_api_filter_with(null, [['id', 'in', [4, 5]]]))->toBe(['op' => 'or', 'args' => [rest_api_test_cmp('id', 'eq', 4), rest_api_test_cmp('id', 'eq', 5)]]);
 		expect(rest_api_filter_with(null, [['id', 'eq', [4]]]))->toBe(rest_api_test_cmp('id', 'eq', 4));
 		expect(rest_api_filter_with(rest_api_test_cmp('status', 'eq', 3), [['host_id', 'eq', [4]]]))->toBe(['op' => 'and', 'args' => [
 			rest_api_test_cmp('host_id', 'eq', 4),

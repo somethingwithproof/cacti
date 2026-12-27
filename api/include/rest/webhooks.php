@@ -137,7 +137,7 @@ function rest_api_webhook_url_error(string $url) : string {
 		return 'may not contain a user name, a password or a #fragment';
 	}
 
-	return rest_api_webhook_host_allowed($parts['host']) ? '' : 'must be a public address, unless the administrator allows private networks';
+	return rest_api_webhook_host_allowed($parts['host']) ? '' : 'must have a host name or a public address; the administrator can allow private networks';
 }
 
 /**
@@ -181,6 +181,31 @@ function rest_api_subscription_check(string $url, string $events, array $ctx) : 
 }
 
 /**
+ * The key a subscription is to belong to: the one used, or its replacement
+ * when it was renewed and only works until its grace period ends.
+ *
+ * @param int $key_id Key of the request.
+ *
+ * @return int
+ */
+function rest_api_subscription_key(int $key_id) : int {
+	do {
+		$next = rest_api_int(db_fetch_cell_prepared('SELECT r.id
+			FROM rest_api_keys AS k
+			INNER JOIN rest_api_keys AS r
+			ON r.id = k.rotated_to
+			WHERE k.id = ?
+			AND r.revoked = \'\'',
+			[$key_id]));
+
+		$found  = $next > $key_id;
+		$key_id = $found ? $next : $key_id;
+	} while ($found);
+
+	return $key_id;
+}
+
+/**
  * Create a subscription.
  *
  * @param array<string,mixed> $values Values.
@@ -207,9 +232,13 @@ function rest_api_subscription_create_api(array $values, array $ctx) : array {
 	db_execute_prepared('INSERT INTO rest_api_subscriptions
 		(user_id, key_id, name, url, events, secret, enabled, created)
 		VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
-		[$user_id, rest_api_int($ctx['key_id']), rest_api_str($values['display_name'] ?? ''), $url, $events, rest_api_webhook_seal($key), ($values['enabled'] ?? true) ? 'on' : '']);
+		[$user_id, rest_api_subscription_key(rest_api_int($ctx['key_id'])), rest_api_str($values['display_name'] ?? ''), $url, $events, rest_api_webhook_seal($key), ($values['enabled'] ?? true) ? 'on' : '']);
 
-	return ['id' => rest_api_int(db_fetch_insert_id()), 'extra' => ['signing_key' => $key]];
+	$id = rest_api_int(db_fetch_insert_id());
+
+	rest_api_events_begin($events);
+
+	return ['id' => $id, 'extra' => ['signing_key' => $key]];
 }
 
 /**
@@ -238,7 +267,7 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 		? rest_api_subscription_check($url, rest_api_str($new['events'] ?? ''), $ctx)
 		: rest_api_str($new['events'] ?? '');
 
-	$key_id  = rest_api_int($ctx['key_id']);
+	$key_id  = rest_api_subscription_key(rest_api_int($ctx['key_id']));
 	$enabled = $enabled ? 'on' : '';
 
 	// first the revision, while the row still has its old values: what waits was made for those
@@ -251,6 +280,10 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 		[$url, $events, $key_id, $enabled, rest_api_str($new['display_name'] ?? ''), $url, $events, $enabled, $key_id, $id, rest_api_int($ctx['user_id'])]);
 
 	rest_api_deliveries_drop($id);
+
+	if ($enabled === 'on') {
+		rest_api_events_begin($events);
+	}
 }
 
 /**
@@ -406,6 +439,8 @@ function rest_api_deliveries_add(array $rows) : void {
 			throw new RuntimeException('events could not be queued');
 		}
 	}
+
+	rest_api_deliveries_trim();
 }
 
 /**
@@ -463,20 +498,12 @@ function rest_api_events_collect(?array $only = null) : int {
 				continue;
 			}
 
-			$res         = rest_api_resource($def['resource'], $def['plugin']);
-			$subscribers = array_filter($live, fn (array $row) : bool => in_array($type, explode(',', rest_api_str($row['events'])), true));
-
-			if ($res === null || $subscribers === []) {
-				db_execute_prepared('DELETE FROM rest_api_event_state
-					WHERE kind = ?',
-					[$def['kind']]);
-			} else {
-				$queued += rest_api_events_collect_type($type, $def, $res, $subscribers);
+			try {
+				$queued += rest_api_events_collect_type($type, $def, $live);
+			} catch (Throwable $e) {
+				// its states are not recorded, so the next run tries again; the other events must not wait for that
+				cacti_log('WARNING: RESTAPI could not collect ' . $type . ' events: ' . $e->getMessage(), false, 'RESTAPI');
 			}
-		}
-
-		if ($queued > 0) {
-			rest_api_deliveries_trim();
 		}
 	} finally {
 		rest_api_write_unlock('events', $lock);
@@ -486,22 +513,81 @@ function rest_api_events_collect(?array $only = null) : int {
 }
 
 /**
- * Queue the changes of one kind of object.
+ * Start to follow events: record the present states, so that everything
+ * after a subscription was made is news and nothing before it is.
  *
- * @param string                                                                                                                                                           $type        Event name.
- * @param array{kind:string,resource:string,plugin:string,from:string,where:string,state:string,known:bool,mask:string,states:array<int|string,string>,description:string} $def         Event definition.
- * @param RestApiResource                                                                                                                                                  $res         Resource of the objects.
- * @param array<int,RestApiRow>                                                                                                                                            $subscribers Subscriptions to it.
+ * @param string $events Comma separated event names.
  *
- * @return int Events queued.
+ * @return void
  */
-function rest_api_events_collect_type(string $type, array $def, array $res, array $subscribers) : int {
-	// without the marker nothing was compared before, so everything would look like a change
-	$first = empty(db_fetch_cell_prepared('SELECT state
+function rest_api_events_begin(string $events) : void {
+	foreach (array_intersect_key(rest_api_event_types(), array_flip(explode(',', $events))) as $def) {
+		if (!rest_api_events_followed($def['kind'])) {
+			rest_api_events_baseline($def);
+		}
+	}
+}
+
+/**
+ * Whether the states of a kind of object were recorded before.
+ *
+ * @param string $kind Kind.
+ *
+ * @return bool
+ */
+function rest_api_events_followed(string $kind) : bool {
+	return !empty(db_fetch_cell_prepared('SELECT state
 		FROM rest_api_event_state
 		WHERE kind = ?
 		AND object_id = 0',
-		[$def['kind']]));
+		[$kind]));
+}
+
+/**
+ * Record the present states of a kind of object, and that this was done.
+ *
+ * @param array{kind:string,resource:string,plugin:string,from:string,where:string,state:string,known:bool,mask:string,states:array<int|string,string>,description:string} $def Event definition.
+ *
+ * @return void
+ */
+function rest_api_events_baseline(array $def) : void {
+	if (db_execute_prepared('INSERT INTO rest_api_event_state
+		(kind, object_id, state)
+		SELECT ?, o.id, ' . $def['state'] . '
+		FROM ' . $def['from'] . ' AS o
+		WHERE ' . $def['where'] . '
+		ON DUPLICATE KEY UPDATE state = VALUES(state)',
+		[$def['kind']]) !== false) {
+		rest_api_event_states_save([$def['kind'], 0, 'on']);
+	}
+}
+
+/**
+ * Queue the changes of one kind of object.
+ *
+ * @param string                                                                                                                                                           $type Event name.
+ * @param array{kind:string,resource:string,plugin:string,from:string,where:string,state:string,known:bool,mask:string,states:array<int|string,string>,description:string} $def  Event definition.
+ * @param array<int,RestApiRow>                                                                                                                                            $live Subscriptions that may be sent something.
+ *
+ * @return int Events queued.
+ */
+function rest_api_events_collect_type(string $type, array $def, array $live) : int {
+	$res         = rest_api_resource($def['resource'], $def['plugin']);
+	$subscribers = array_filter($live, fn (array $row) : bool => in_array($type, explode(',', rest_api_str($row['events'])), true));
+
+	if ($res === null || $subscribers === []) {
+		db_execute_prepared('DELETE FROM rest_api_event_state
+			WHERE kind = ?',
+			[$def['kind']]);
+
+		return 0;
+	}
+
+	if (!rest_api_events_followed($def['kind'])) {
+		rest_api_events_baseline($def);
+
+		return 0;
+	}
 
 	$queued = 0;
 	$after  = 0;
@@ -525,7 +611,7 @@ function rest_api_events_collect_type(string $type, array $def, array $res, arra
 		}
 
 		$after   = rest_api_int(end($rows)['id']);
-		$changes = $first ? [] : array_filter($rows, fn (array $row) : bool => $def['known'] || $row['previous'] !== null);
+		$changes = array_filter($rows, fn (array $row) : bool => $def['known'] || $row['previous'] !== null);
 
 		if ($changes !== []) {
 			$events = rest_api_events_for($type, $def, $res, array_values($changes), $subscribers);
@@ -543,10 +629,6 @@ function rest_api_events_collect_type(string $type, array $def, array $res, arra
 
 		rest_api_event_states_save($states);
 	} while (count($rows) === $limit);
-
-	if ($first) {
-		rest_api_event_states_save([$def['kind'], 0, 'on']);
-	}
 
 	return $queued;
 }
@@ -679,17 +761,21 @@ function rest_api_webhook_retry_delay(int $failures) : int {
 function rest_api_webhooks_deliver(int $budget = 300, ?callable $sender = null) : int {
 	$start     = time();
 	$delivered = 0;
+	$waiting   = 'AND (s.next_attempt IS NULL OR s.next_attempt <= NOW())
+		AND EXISTS (SELECT 1 FROM rest_api_deliveries AS d WHERE d.subscription_id = s.id AND d.revision = s.revision)';
 
 	do {
-		$due = rest_api_subscriptions_live('AND (s.next_attempt IS NULL OR s.next_attempt <= NOW())
-			AND EXISTS (SELECT 1 FROM rest_api_deliveries AS d WHERE d.subscription_id = s.id AND d.revision = s.revision)');
+		$due = rest_api_subscriptions_live($waiting);
 
 		foreach ($due as $row) {
 			if (time() - $start >= $budget) {
 				return $delivered;
 			}
 
-			$delivered += rest_api_webhook_send($row, $sender ?? 'rest_api_webhook_post');
+			// read again: a slow receiver before it leaves time to revoke its key or change it
+			foreach (rest_api_subscriptions_live($waiting . ' AND s.id = ' . rest_api_int($row['id'])) as $now) {
+				$delivered += rest_api_webhook_send($now, $sender ?? 'rest_api_webhook_post');
+			}
 		}
 	} while ($due !== []);
 
@@ -768,16 +854,24 @@ function rest_api_webhook_send(array $row, callable $sender) : int {
 
 	$error = mb_substr($answer['error'] !== '' ? $answer['error'] : 'HTTP ' . $status, 0, 200);
 
-	db_execute_prepared('UPDATE rest_api_subscriptions
-		SET failures = failures + 1, failing_since = COALESCE(failing_since, NOW()), next_attempt = NOW() + INTERVAL ? SECOND,
-			last_attempt = NOW(), last_status = ?, last_error = ?
+	// tried at least every hour while it fails; after a longer pause, such as with the API off, the 24 hours start again
+	if (db_execute_prepared('UPDATE rest_api_subscriptions
+		SET failures = failures + 1,
+			failing_since = IF(failing_since IS NULL OR last_attempt < NOW() - INTERVAL 3 HOUR, NOW(), failing_since),
+			next_attempt = NOW() + INTERVAL ? SECOND, last_attempt = NOW(), last_status = ?, last_error = ?
 		WHERE id = ?
 		AND revision = ?',
-		[rest_api_webhook_retry_delay(rest_api_int($row['failures'])), $status, $error, $id, $revision]);
+		[rest_api_webhook_retry_delay(rest_api_int($row['failures'])), $status, $error, $id, $revision]) === false) {
+		throw new RuntimeException('a failed delivery could not be recorded');
+	}
 
 	if ($status === 410) {
 		rest_api_subscription_disable($row, 'The receiver answered 410 Gone');
-	} elseif (!empty($row['failing_since']) && strtotime(rest_api_str($row['failing_since'])) < time() - 86400) {
+	} elseif (!empty(db_fetch_cell_prepared('SELECT 1
+		FROM rest_api_subscriptions
+		WHERE id = ?
+		AND failing_since < NOW() - INTERVAL 1 DAY',
+		[$id]))) {
 		rest_api_subscription_disable($row, 'Deliveries failed for 24 hours: ' . $error);
 	}
 
@@ -856,16 +950,17 @@ function rest_api_webhooks_active() : bool {
 }
 
 /**
- * Whether the host of an address may be used.  A name passes; what it
- * resolves to is checked by cacti_http() when something is sent.
+ * Whether the host of an address may be used.  An address written in an
+ * unusual form, such as 127.1, may not.  A name passes; what it resolves to
+ * is checked by cacti_http() when something is sent.
  *
  * @param string $host Host from parse_url().
  *
  * @return bool
  */
 function rest_api_webhook_host_allowed(string $host) : bool {
-	return filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) === false
-		|| AddressGuard::safeAddresses($host, null, rest_api_setting('rest_api_webhook_private_network') === 'on') !== [];
+	return AddressGuard::isCanonicalHost($host) && (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) === false
+		|| AddressGuard::safeAddresses($host, null, rest_api_setting('rest_api_webhook_private_network') === 'on') !== []);
 }
 
 /**

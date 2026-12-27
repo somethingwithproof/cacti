@@ -15630,6 +15630,26 @@ msgid "How long per minute usage statistics are kept."
 msgstr ""
 
 #: include/global_settings.php
+msgid "Webhooks"
+msgstr ""
+
+#: include/global_settings.php
+msgid "Allow Unencrypted Webhooks"
+msgstr ""
+
+#: include/global_settings.php
+msgid "When unchecked, events are only sent to https addresses."
+msgstr ""
+
+#: include/global_settings.php
+msgid "Allow Webhooks to Private Networks"
+msgstr ""
+
+#: include/global_settings.php
+msgid "When checked, events may be sent to a host on a private or loopback address. Link-local and other reserved addresses stay blocked."
+msgstr ""
+
+#: include/global_settings.php
 msgid "Automatically Approve Plugin Resources"
 msgstr ""
 

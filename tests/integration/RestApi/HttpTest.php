@@ -766,6 +766,163 @@ describe('HTTP: changes', function () {
 		rest_api_e2e('/devices/' . $device['id'] . '?force=true', [], 'DELETE');
 	});
 
+	it('gives every owner only the devices they may see, and nothing to one who is no administrator', function () {
+		$users = [];
+		$made  = [];
+
+		foreach (['e2e-hook-some' => [3, 7, 30, 31], 'e2e-hook-demoted' => [3, 7, 30]] as $username => $realms) {
+			db_execute_prepared("INSERT INTO user_auth (username, password, realm, full_name, enabled, policy_hosts, policy_graphs, policy_trees, policy_graph_templates) VALUES (?, '', 0, '', 'on', 2, 2, 2, 2)", [$username]);
+
+			$users[] = $user_id = (int) db_fetch_insert_id();
+
+			foreach ($realms as $realm) {
+				db_execute_prepared('INSERT INTO user_auth_realm (realm_id, user_id) VALUES (?, ?)', [$realm, $user_id]);
+			}
+
+			$key    = rest_api_key_create($user_id, $username, 1, '*', '', 1);
+			$made[] = rest_api_subscription_create_api(['url' => 'https://hooks.example.com/', 'events' => 'device.status_changed'], ['user_id' => $user_id, 'key_id' => $key['id'], 'scopes' => '*'])['id'];
+		}
+
+		$devices = [];
+
+		foreach (['seen', 'hidden'] as $name) {
+			$devices[] = (int) rest_api_e2e('/devices', [], 'POST', ['description' => 'e2e hook ' . $name, 'hostname' => '192.0.2.191', 'availabilityMethod' => 0])['json']['id'];
+		}
+
+		try {
+			foreach ($users as $user_id) {
+				db_execute_prepared('INSERT INTO user_auth_perms (user_id, item_id, type) VALUES (?, ?, 3)', [$user_id, $devices[0]]);
+			}
+
+			rest_api_events_collect();
+			db_execute_prepared('UPDATE host SET status = 1 WHERE id IN (?, ?)', $devices);
+
+			expect(array_map('intval', array_column(rest_api_subscriptions_live(), 'id')))->toContain($made[0])->not->toContain($made[1]);
+			expect(rest_api_events_collect())->toBe(1);
+
+			$queued = db_fetch_assoc_prepared('SELECT subscription_id, payload FROM rest_api_deliveries WHERE subscription_id IN (?, ?)', $made);
+
+			expect(array_column($queued, 'subscription_id'))->toEqual([$made[0]]);
+			expect(json_decode($queued[0]['payload'], true)['name'])->toBe('devices/' . $devices[0]);
+		} finally {
+			foreach ($users as $i => $user_id) {
+				db_execute_prepared('DELETE FROM rest_api_subscriptions WHERE id = ?', [$made[$i]]);
+				rest_api_deliveries_drop($made[$i]);
+
+				foreach (['rest_api_keys', 'user_auth_perms', 'user_auth_realm'] as $table) {
+					db_execute_prepared('DELETE FROM ' . $table . ' WHERE user_id = ?', [$user_id]);
+				}
+
+				db_execute_prepared('DELETE FROM user_auth WHERE id = ?', [$user_id]);
+			}
+
+			foreach ($devices as $id) {
+				rest_api_e2e('/devices/' . $id . '?force=true', [], 'DELETE');
+			}
+
+			db_execute('DELETE FROM rest_api_event_state');
+		}
+	});
+
+	it('reports everything that finishes after a subscription was made, however much', function () {
+		$made = rest_api_e2e('/subscriptions', [], 'POST', ['displayName' => 'e2e many', 'url' => 'https://hooks.example.com/', 'events' => 'operation.finished'])['json'];
+		$size = read_config_option('rest_api_page_size_max', true);
+
+		try {
+			set_config_option('rest_api_page_size_max', '40');
+
+			// more than one round of the comparison, and more objects a lookup than a page may have
+			db_execute_prepared("INSERT INTO rest_api_operations (user_id, verb, target, state, created, ended)
+				VALUES " . implode(', ', array_fill(0, 510, "(1, 'e2e.many', ?, 'succeeded', NOW(), NOW())")), array_fill(0, 510, 'devices/1'));
+
+			expect(rest_api_events_collect())->toBe(510);
+			expect(rest_api_events_collect())->toBe(0);
+			expect((int) db_fetch_cell_prepared("SELECT COUNT(DISTINCT JSON_VALUE(payload, '$.name')) FROM rest_api_deliveries WHERE subscription_id = ?", [$made['id']]))->toBe(510);
+		} finally {
+			set_config_option('rest_api_page_size_max', (string) $size);
+			db_execute("DELETE FROM rest_api_operations WHERE verb = 'e2e.many'");
+			rest_api_e2e('/' . $made['name'], [], 'DELETE');
+			db_execute('DELETE FROM rest_api_event_state');
+		}
+	});
+
+	it('looks at a key again before each request, and stays with the replacement of a renewed one', function () {
+		$made = [];
+		$keys = [];
+
+		foreach (['first', 'second'] as $name) {
+			$keys[] = $key = rest_api_e2e('/keys', [], 'POST', ['displayName' => 'e2e hook ' . $name, 'scopes' => '*', 'lifetimeDays' => 1])['json'];
+			$made[] = rest_api_e2e('/subscriptions', ['Authorization' => 'Bearer ' . $key['key']], 'POST', ['displayName' => 'e2e ' . $name, 'url' => 'https://' . $name . '.example.com/Hook', 'events' => 'operation.finished'])['json'];
+		}
+
+		$add  = fn (int $i, int $revision, string $id): mixed => rest_api_deliveries_add([[(int) $made[$i]['id'], $revision, '{"id":"' . $id . '"}']]);
+		$sent = [];
+
+		try {
+			$add(0, 1, 'evt_1');
+			$add(0, 9, 'evt_other_revision');
+			$add(1, 1, 'evt_2');
+
+			$sender = function (string $url, array $headers, string $body) use (&$sent, $keys): array {
+				$sent[] = [$url, array_column(json_decode($body, true)['events'], 'id')];
+
+				db_execute_prepared("UPDATE rest_api_keys SET revoked = 'on' WHERE id = ?", [$keys[1]['id']]);
+
+				return ['status' => 200, 'error' => ''];
+			};
+
+			$start = microtime(true);
+
+			expect(rest_api_webhooks_deliver(5, $sender))->toBe(1);
+			expect($sent)->toBe([['https://first.example.com/Hook', ['evt_1']]]);
+			expect(microtime(true) - $start)->toBeLessThan(3.0);
+			expect(rest_api_e2e('/' . $made[1]['name'])['json'])->toMatchArray(['state' => 'disabled', 'waiting' => 0]);
+
+			// an address that differs in case only is another address
+			$add(0, 1, 'evt_3');
+			rest_api_e2e('/' . $made[0]['name'], ['Authorization' => 'Bearer ' . $keys[0]['key']], 'PATCH', ['url' => 'https://first.example.com/hook']);
+			expect(rest_api_e2e('/' . $made[0]['name'])['json']['waiting'])->toBe(0);
+
+			$new = rest_api_key_replace((int) $keys[0]['id'], 1);
+
+			rest_api_e2e('/' . $made[0]['name'], ['Authorization' => 'Bearer ' . $keys[0]['key']], 'PATCH', ['displayName' => 'e2e old key']);
+			expect(rest_api_e2e('/' . $made[0]['name'])['json'])->toMatchArray(['displayName' => 'e2e old key', 'keyId' => $new['id']]);
+
+			// what nobody will send is removed by the hourly clean-up
+			$add(0, 9, 'evt_dead');
+			rest_api_maintenance(true);
+			expect((int) db_fetch_cell_prepared('SELECT COUNT(*) FROM rest_api_deliveries WHERE subscription_id = ?', [$made[0]['id']]))->toBe(0);
+		} finally {
+			foreach ($made as $subscription) {
+				rest_api_e2e('/' . $subscription['name'], [], 'DELETE');
+			}
+
+			db_execute("DELETE FROM rest_api_keys WHERE name LIKE 'e2e hook %'");
+			db_execute('DELETE FROM rest_api_event_state');
+		}
+	});
+
+	it('gives up on a receiver that failed for a day, not on one that was left alone meanwhile', function () {
+		$made   = rest_api_e2e('/subscriptions', [], 'POST', ['displayName' => 'e2e day', 'url' => 'https://hooks.example.com/', 'events' => 'operation.finished'])['json'];
+		$sender = fn (string $url, array $headers, string $body): array => ['status' => 500, 'error' => ''];
+
+		try {
+			foreach (['72 HOUR' => 'failing', '50 MINUTE' => 'disabled'] as $pause => $state) {
+				rest_api_deliveries_add([[(int) $made['id'], 1, '{"id":"evt_1"}']]);
+				db_execute_prepared('UPDATE rest_api_subscriptions SET failures = 20, failing_since = NOW() - INTERVAL 73 HOUR, last_attempt = NOW() - INTERVAL ' . $pause . ', next_attempt = NULL WHERE id = ?', [$made['id']]);
+				rest_api_webhooks_deliver(5, $sender);
+
+				expect(rest_api_e2e('/' . $made['name'])['json']['state'])->toBe($state);
+			}
+
+			// the address is checked by the transport as well
+			expect(rest_api_webhook_post('https://127.0.0.1:9/', [], '{}'))->toBe(['status' => 0, 'error' => 'Target host resolves to a disallowed address']);
+		} finally {
+			rest_api_e2e('/' . $made['name'], [], 'DELETE');
+			db_execute('DELETE FROM rest_api_event_state');
+		}
+	});
+
 	it('never sends what waits for one address to another', function () {
 		$made = rest_api_e2e('/subscriptions', [], 'POST', ['displayName' => 'e2e moved', 'url' => 'https://old.example.com/', 'events' => 'device.status_changed'])['json'];
 		$id   = (int) $made['id'];
@@ -819,7 +976,7 @@ describe('HTTP: changes', function () {
 			expect(rest_api_e2e($name)['json'])->not->toHaveKey('signingKey')->toMatchArray(['state' => 'active', 'waiting' => 0]);
 			expect(rest_api_e2e($name, [], 'PATCH', ['url' => 'https://10.0.0.1/'])['status'])->toBe(400);
 
-			// the first look at every device is not news
+			// a device not seen before is not news
 			rest_api_events_collect();
 			db_execute_prepared('UPDATE host SET status = 3 WHERE id = ?', [$device['id']]);
 			rest_api_events_collect();

@@ -565,6 +565,12 @@ function rest_api_key_replace(int $key_id, int $by) : array|false {
 		return false;
 	}
 
+	// webhooks made with the old key go on with the new one; moved before the old one stops, or they would be switched off
+	db_execute_prepared('UPDATE rest_api_subscriptions
+		SET key_id = ?
+		WHERE key_id = ?',
+		[$new['id'], $key_id]);
+
 	$grace = rest_api_setting_int('rest_api_key_grace_days', 0, 90);
 
 	if ($grace > 0) {
@@ -578,12 +584,6 @@ function rest_api_key_replace(int $key_id, int $by) : array|false {
 			WHERE id = ?',
 			[$new['id'], $by, 'renewed', $key_id]);
 	}
-
-	// webhooks made with the old key go on with the new one
-	db_execute_prepared('UPDATE rest_api_subscriptions
-		SET key_id = ?
-		WHERE key_id = ?',
-		[$new['id'], $key_id]);
 
 	rest_api_audit('key.renew', (int) $old['user_id'], $key_id, $by, ['new_key_id' => $new['id']]);
 
