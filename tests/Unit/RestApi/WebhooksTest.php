@@ -232,7 +232,7 @@ describe('subscriptions', function () {
 
 		rest_api_subscription_update_api(3, ['enabled' => false, 'events' => 'operation.finished, device.status_changed'] + $current, $current, ['key_id' => 12, 'scopes' => 'subscriptions'] + $ctx);
 
-		expect(rest_api_test_statements('UPDATE rest_api_subscriptions')[0][1])->toContain(9)->not->toContain(12);
+		expect(rest_api_test_statements('UPDATE rest_api_subscriptions')[0][1])->toContain(9, 'device.status_changed,operation.finished')->not->toContain(12)->not->toContain('operation.finished, device.status_changed');
 	});
 
 	it('cannot be switched on when its signing key cannot be read', function () use ($ctx) {

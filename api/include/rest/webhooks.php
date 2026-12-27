@@ -283,7 +283,7 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 	// one that is only renamed or switched off need not be valid any more
 	$events  = $moved || ($enabled && empty($current['enabled']))
 		? rest_api_subscription_check($url, rest_api_str($new['events'] ?? ''), $ctx)
-		: rest_api_str($new['events'] ?? '');
+		: rest_api_str($current['events'] ?? '');
 
 	$user_id = rest_api_int($ctx['user_id']);
 	$name    = rest_api_str($new['display_name'] ?? '');
