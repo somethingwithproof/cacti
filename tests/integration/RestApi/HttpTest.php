@@ -766,6 +766,40 @@ describe('HTTP: changes', function () {
 		rest_api_e2e('/devices/' . $device['id'] . '?force=true', [], 'DELETE');
 	});
 
+	it('never sends what waits for one address to another', function () {
+		$made = rest_api_e2e('/subscriptions', [], 'POST', ['displayName' => 'e2e moved', 'url' => 'https://old.example.com/', 'events' => 'device.status_changed'])['json'];
+		$id   = (int) $made['id'];
+		$sent = [];
+		$old  = array_values(array_filter(rest_api_subscriptions_live(), fn (array $row): bool => (int) $row['id'] === $id))[0];
+
+		$sender = function (string $url, array $headers, string $body) use (&$sent): array {
+			$sent[] = $url;
+
+			return ['status' => 410, 'error' => ''];
+		};
+
+		try {
+			rest_api_deliveries_add([[$id, (int) $old['revision'], '{"id":"evt_old"}']]);
+
+			// a new name keeps what waits, a new address does not
+			rest_api_e2e('/' . $made['name'], [], 'PATCH', ['displayName' => 'e2e renamed']);
+			expect(rest_api_e2e('/' . $made['name'])['json']['waiting'])->toBe(1);
+			rest_api_e2e('/' . $made['name'], [], 'PATCH', ['url' => 'https://NEW.example.com/']);
+			expect(rest_api_e2e('/' . $made['name'])['json']['waiting'])->toBe(0);
+
+			// a collector and a worker that read the old settings finish after the change
+			rest_api_deliveries_add([[$id, (int) $old['revision'], '{"id":"evt_late"}']]);
+			expect(rest_api_webhooks_deliver(5, $sender))->toBe(0);
+			expect($sent)->toBe([]);
+
+			rest_api_webhook_send($old, $sender);
+			expect($sent)->toBe(['https://old.example.com/']);
+			expect(rest_api_e2e('/' . $made['name'])['json'])->toMatchArray(['state' => 'active', 'failures' => 0]);
+		} finally {
+			rest_api_e2e('/' . $made['name'], [], 'DELETE');
+		}
+	});
+
 	it('sends an administrator a signed event when a device they may see changes status', function () {
 		$made = rest_api_e2e('/subscriptions', [], 'POST', ['displayName' => 'e2e hook', 'url' => 'https://hooks.example.com/cacti', 'events' => 'device.status_changed,operation.finished']);
 

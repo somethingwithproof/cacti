@@ -36,6 +36,7 @@ function rest_api_test_subscription(array $with = []) : array {
 		'id'            => 3,
 		'user_id'       => 1,
 		'key_id'        => 9,
+		'revision'      => 5,
 		'name'          => 'ci',
 		'url'           => 'https://hooks.example.com/cacti',
 		'events'        => 'device.status_changed',
@@ -192,7 +193,7 @@ describe('subscriptions', function () {
 		rest_api_subscription_update_api(3, ['enabled' => false], ['url' => 'https://hooks.example.com/', 'events' => 'device.status_changed', 'enabled' => true], $ctx);
 		rest_api_subscription_delete_api(4, [], [], $ctx);
 
-		expect(array_column(rest_api_test_statements('DELETE FROM rest_api_deliveries'), 1))->toBe([[3], [4]]);
+		expect(array_column(rest_api_test_statements('DELETE FROM rest_api_deliveries'), 1))->toBe([[3, 3], [4, 4]]);
 		expect(rest_api_test_statements('DELETE FROM rest_api_subscriptions')[0][1])->toBe([4, 1]);
 	});
 
@@ -200,14 +201,14 @@ describe('subscriptions', function () {
 		expect(rest_api_test_refusal(fn () => rest_api_subscription_test_api(3, [], ['enabled' => false], $ctx)))->toBe('SUBSCRIPTION_DISABLED');
 
 		$GLOBALS['rest_api_test_settings']['path_php_binary'] = '/usr/bin/php';
-		$GLOBALS['rest_api_test_db']['cell']                  = 0;
+		$GLOBALS['rest_api_test_db']['cell']                  = fn (string $sql): int => str_contains($sql, 'SELECT revision') ? 7 : 0;
 
 		rest_api_subscription_test_api(3, [], ['enabled' => true], $ctx);
 
 		$row = rest_api_test_statements('INSERT INTO rest_api_deliveries')[0][1];
 
-		expect($row[0])->toBe(3);
-		expect(json_decode($row[1], true))->toMatchArray(['type' => 'subscription.test', 'name' => 'subscriptions/3']);
+		expect(array_slice($row, 0, 2))->toBe([3, 7]);
+		expect(json_decode($row[2], true))->toMatchArray(['type' => 'subscription.test', 'name' => 'subscriptions/3']);
 		expect($GLOBALS['rest_api_test_calls'][0][2])->toContain('--deliver-events');
 	});
 
@@ -259,9 +260,9 @@ describe('event collection', function () {
 		$queued = rest_api_test_statements('INSERT INTO rest_api_deliveries');
 
 		expect($queued)->toHaveCount(1);
-		expect($queued[0][1][0])->toBe(3);
+		expect(array_slice($queued[0][1], 0, 2))->toBe([3, 5]);
 
-		$event = json_decode($queued[0][1][1], true);
+		$event = json_decode($queued[0][1][2], true);
 
 		expect($event)->toMatchArray(['type' => 'device.status_changed', 'name' => 'devices/5']);
 		expect($event['data'])->toMatchArray(['description' => 'core router', 'hostname' => '192.0.2.5', 'state' => 'down', 'previousState' => 'up']);
@@ -291,6 +292,10 @@ describe('event collection', function () {
 	it('reports a finished operation once, without the object it returned', function () {
 		$GLOBALS['rest_api_test_db']['cell']  = 'on';
 		$GLOBALS['rest_api_test_db']['assoc'] = function (string $sql): array {
+			if (str_contains($sql, 'HAVING')) {
+				return [];
+			}
+
 			if (str_contains($sql, 'FROM rest_api_subscriptions')) {
 				return [rest_api_test_subscription(['events' => 'operation.finished'])];
 			}
@@ -304,7 +309,7 @@ describe('event collection', function () {
 
 		expect(rest_api_events_collect(['operation.finished']))->toBe(1);
 
-		$event = json_decode(rest_api_test_statements('INSERT INTO rest_api_deliveries')[0][1][1], true);
+		$event = json_decode(rest_api_test_statements('INSERT INTO rest_api_deliveries')[0][1][2], true);
 
 		expect($event['name'])->toBe('operations/7');
 		expect($event['data'])->toMatchArray(['verb' => 'device.reindex', 'target' => 'devices/5', 'state' => 'succeeded'])->not->toHaveKey('response')->not->toHaveKey('previousState');
@@ -314,7 +319,7 @@ describe('event collection', function () {
 		rest_api_test_event_db([rest_api_test_subscription(['revoked' => 'on'])], $down, $seen);
 
 		expect(rest_api_events_collect())->toBe(0);
-		expect(rest_api_test_statements("SET enabled = ''")[0][1])->toBe(['The API key it was made with is revoked', 3]);
+		expect(rest_api_test_statements("SET enabled = ''")[0][1])->toBe(['The API key it was made with is revoked', 3, 5]);
 
 		$GLOBALS['rest_api_test_sql'] = [];
 
@@ -387,27 +392,36 @@ describe('delivery', function () {
 		expect($document)->toMatchArray(['subscription' => 'subscriptions/3', 'events' => [['id' => 'evt_1'], ['id' => 'evt_2']]]);
 		expect(abs(strtotime($document['sendTime']) - time()))->toBeLessThan(10);
 		expect(rest_api_test_statements('DELETE FROM rest_api_deliveries')[0][1])->toBe([21, 22]);
-		expect(rest_api_test_statements('failures = 0')[0][1])->toBe([204, 3]);
+		expect(rest_api_test_statements('failures = 0')[0][1])->toBe([204, 3, 5]);
 	});
 
 	it('keeps the events and waits longer after each failure', function () use ($deliver) {
 		$deliver(rest_api_test_subscription(['failures' => 2, 'failing_since' => date('Y-m-d H:i:s', time() - 120)]), ['status' => 500, 'error' => '']);
 
 		expect(rest_api_test_statements('DELETE FROM rest_api_deliveries'))->toBe([]);
-		expect(rest_api_test_statements('failures = failures + 1')[0][1])->toBe([240, 500, 'HTTP 500', 3]);
+		expect(rest_api_test_statements('failures = failures + 1')[0][1])->toBe([240, 500, 'HTTP 500', 3, 5]);
 		expect(array_map('rest_api_webhook_retry_delay', [0, 1, 5, 6, 60]))->toBe([60, 120, 1920, 3600, 3600]);
 	});
 
 	it('gives up after a day of failures, or at once when the receiver is gone', function (array $with, int $status, string $reason) use ($deliver) {
 		$deliver(rest_api_test_subscription($with), ['status' => $status, 'error' => '']);
 
-		expect(rest_api_test_statements("SET enabled = ''")[0][1])->toBe([$reason, 3]);
-		expect(rest_api_test_statements('DELETE FROM rest_api_deliveries')[0][1])->toBe([3]);
+		expect(rest_api_test_statements("SET enabled = ''")[0][1])->toBe([$reason, 3, 5]);
+		expect(rest_api_test_statements('DELETE FROM rest_api_deliveries')[0][1])->toBe([3, 3]);
 	})->with([
 		'a day'   => [['failures' => 30, 'failing_since' => date('Y-m-d H:i:s', time() - 90000)], 503, 'Deliveries failed for 24 hours: HTTP 503'],
 		'410'     => [[], 410, 'The receiver answered 410 Gone'],
 		'no key'  => [['secret' => 'broken'], 200, 'Its signing key cannot be read; delete it and create it again'],
 	]);
+
+	it('leaves a subscription alone that was changed while its old address was tried', function () use ($deliver) {
+		$GLOBALS['rest_api_test_affected'] = 0;
+
+		$deliver(rest_api_test_subscription(), ['status' => 410, 'error' => '']);
+
+		expect(rest_api_test_statements('DELETE FROM rest_api_deliveries'))->toBe([]);
+		expect(implode("\n", $GLOBALS['rest_api_test_log']))->not->toContain('switched off');
+	});
 
 	it('does not send to an address that is no longer allowed', function () use ($deliver) {
 		expect($deliver(rest_api_test_subscription(['url' => 'http://hooks.example.com/']), ['status' => 200, 'error' => '']))->toBe([]);

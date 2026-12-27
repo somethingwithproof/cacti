@@ -506,7 +506,7 @@ function rest_api_core_resources() : array {
 			'state'           => ['sql' => "CASE WHEN s.enabled != 'on' THEN 'disabled' WHEN s.failures > 0 THEN 'failing' ELSE 'active' END", 'type' => 'string', 'description' => 'active, failing (events wait and are sent again later) or disabled.', 'enum' => ['active', 'failing', 'disabled'], 'ops' => ['eq', 'in']],
 			'disabled_reason' => ['sql' => 's.disabled_reason', 'type' => 'string',   'description' => 'Why Cacti switched it off; empty when Cacti did not.', 'ops' => []],
 			'key_id'          => ['sql' => 's.key_id',          'type' => 'int',      'description' => 'Key it belongs to.', 'link' => 'keys'],
-			'waiting'         => ['sql' => '(SELECT COUNT(*) FROM rest_api_deliveries AS d WHERE d.subscription_id = s.id)', 'type' => 'int', 'description' => 'Events not delivered yet.', 'ops' => [], 'sort' => false],
+			'waiting'         => ['sql' => '(SELECT COUNT(*) FROM rest_api_deliveries AS d WHERE d.subscription_id = s.id AND d.revision = s.revision)', 'type' => 'int', 'description' => 'Events not delivered yet.', 'ops' => [], 'sort' => false],
 			'failures'        => ['sql' => 's.failures',        'type' => 'int',      'description' => 'Failed requests in a row.'],
 			'failing_since'   => ['sql' => 's.failing_since',   'type' => 'datetime', 'description' => 'First of those failures.'],
 			'next_attempt'    => ['sql' => 's.next_attempt',    'type' => 'datetime', 'description' => 'When a failing receiver is tried again.'],

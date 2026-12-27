@@ -238,16 +238,19 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 		? rest_api_subscription_check($url, rest_api_str($new['events'] ?? ''), $ctx)
 		: rest_api_str($new['events'] ?? '');
 
+	$key_id  = rest_api_int($ctx['key_id']);
+	$enabled = $enabled ? 'on' : '';
+
+	// first the revision, while the row still has its old values: what waits was made for those
 	db_execute_prepared('UPDATE rest_api_subscriptions
-		SET name = ?, url = ?, events = ?, enabled = ?, key_id = ?,
+		SET revision = revision + IF(BINARY url != ? OR events != ? OR key_id != ? OR enabled != ?, 1, 0),
+			name = ?, url = ?, events = ?, enabled = ?, key_id = ?,
 			failures = 0, failing_since = NULL, next_attempt = NULL, disabled_reason = \'\'
 		WHERE id = ?
 		AND user_id = ?',
-		[rest_api_str($new['display_name'] ?? ''), $url, $events, $enabled ? 'on' : '', rest_api_int($ctx['key_id']), $id, rest_api_int($ctx['user_id'])]);
+		[$url, $events, $key_id, $enabled, rest_api_str($new['display_name'] ?? ''), $url, $events, $enabled, $key_id, $id, rest_api_int($ctx['user_id'])]);
 
-	if (!$enabled) {
-		rest_api_deliveries_drop($id);
-	}
+	rest_api_deliveries_drop($id);
 }
 
 /**
@@ -286,7 +289,12 @@ function rest_api_subscription_test_api(int $id, array $body, array $current, ar
 		throw new Rest_Api_Error(400, 'SUBSCRIPTION_DISABLED', 'The subscription is switched off; set enabled to true first');
 	}
 
-	rest_api_deliveries_add([[$id, rest_api_event_document('subscription.test', 'subscriptions/' . $id, [])]]);
+	$revision = rest_api_int(db_fetch_cell_prepared('SELECT revision
+		FROM rest_api_subscriptions
+		WHERE id = ?',
+		[$id]));
+
+	rest_api_deliveries_add([[$id, $revision, rest_api_event_document('subscription.test', 'subscriptions/' . $id, [])]]);
 
 	// now, even while it waits to retry a failure
 	db_execute_prepared('UPDATE rest_api_subscriptions
@@ -338,7 +346,9 @@ function rest_api_subscriptions_live(string $and = '') : array {
 }
 
 /**
- * Switch a subscription off and drop what waits for it.
+ * Switch a subscription off and drop what waits for it, unless it was
+ * changed since it was read: a failure of its old address says nothing
+ * about the new one.
  *
  * @param RestApiRow $row    Subscription.
  * @param string     $reason Shown to its owner.
@@ -349,9 +359,14 @@ function rest_api_subscription_disable(array $row, string $reason) : void {
 	$id = rest_api_int($row['id']);
 
 	db_execute_prepared("UPDATE rest_api_subscriptions
-		SET enabled = '', disabled_reason = ?
-		WHERE id = ?",
-		[mb_substr($reason, 0, 255), $id]);
+		SET enabled = '', disabled_reason = ?, revision = revision + 1
+		WHERE id = ?
+		AND revision = ?",
+		[mb_substr($reason, 0, 255), $id, rest_api_int($row['revision'])]);
+
+	if (db_affected_rows() < 1) {
+		return;
+	}
 
 	rest_api_deliveries_drop($id);
 
@@ -359,7 +374,8 @@ function rest_api_subscription_disable(array $row, string $reason) : void {
 }
 
 /**
- * Drop the events waiting for a subscription.
+ * Drop the events waiting for a subscription that is gone, or that were made
+ * for an earlier address, choice of events or key.
  *
  * @param int $id Subscription id.
  *
@@ -367,14 +383,15 @@ function rest_api_subscription_disable(array $row, string $reason) : void {
  */
 function rest_api_deliveries_drop(int $id) : void {
 	db_execute_prepared('DELETE FROM rest_api_deliveries
-		WHERE subscription_id = ?',
-		[$id]);
+		WHERE subscription_id = ?
+		AND revision NOT IN (SELECT revision FROM rest_api_subscriptions WHERE id = ?)',
+		[$id, $id]);
 }
 
 /**
  * Queue events.
  *
- * @param array<int,array{0:int,1:string}> $rows Subscription id and event.
+ * @param array<int,array{0:int,1:int,2:string}> $rows Subscription id, its revision and the event.
  *
  * @return void
  *
@@ -383,8 +400,8 @@ function rest_api_deliveries_drop(int $id) : void {
 function rest_api_deliveries_add(array $rows) : void {
 	foreach (array_chunk($rows, REST_API_EVENT_BATCH) as $chunk) {
 		if (db_execute_prepared('INSERT INTO rest_api_deliveries
-			(subscription_id, payload, created)
-			VALUES ' . implode(', ', array_fill(0, count($chunk), '(?, ?, NOW())')),
+			(subscription_id, revision, payload, created)
+			VALUES ' . implode(', ', array_fill(0, count($chunk), '(?, ?, ?, NOW())')),
 			array_merge(...$chunk)) === false) {
 			throw new RuntimeException('events could not be queued');
 		}
@@ -471,10 +488,10 @@ function rest_api_events_collect(?array $only = null) : int {
 /**
  * Queue the changes of one kind of object.
  *
- * @param string                                                                                                                                                                                              $type        Event name.
+ * @param string                                                                                                                                                           $type        Event name.
  * @param array{kind:string,resource:string,plugin:string,from:string,where:string,state:string,known:bool,mask:string,states:array<int|string,string>,description:string} $def         Event definition.
- * @param RestApiResource                                                                                                                                                                                     $res         Resource of the objects.
- * @param array<int,RestApiRow>                                                                                                                                                                               $subscribers Subscriptions to it.
+ * @param RestApiResource                                                                                                                                                  $res         Resource of the objects.
+ * @param array<int,RestApiRow>                                                                                                                                            $subscribers Subscriptions to it.
  *
  * @return int Events queued.
  */
@@ -559,14 +576,14 @@ function rest_api_event_states_save(array $values) : void {
  * @param array<int,RestApiRow>                                                                                                                                            $changes     Id, state and previous state.
  * @param array<int,RestApiRow>                                                                                                                                            $subscribers Subscriptions.
  *
- * @return array<int,array{0:int,1:string}> Subscription id and event.
+ * @return array<int,array{0:int,1:int,2:string}> Subscription id and event.
  */
 function rest_api_events_for(string $type, array $def, array $res, array $changes, array $subscribers) : array {
 	$readers = [];
 
 	foreach ($subscribers as $row) {
 		if (rest_api_resource_allowed($res, rest_api_int($row['user_id']), rest_api_str($row['scopes']))) {
-			$readers[rest_api_int($row['user_id'])][] = rest_api_int($row['id']);
+			$readers[rest_api_int($row['user_id'])][rest_api_int($row['id'])] = rest_api_int($row['revision']);
 		}
 	}
 
@@ -600,8 +617,8 @@ function rest_api_events_for(string $type, array $def, array $res, array $change
 
 				$event = rest_api_event_document($type, $name, $data);
 
-				foreach ($subscriptions as $id) {
-					$events[] = [$id, $event];
+				foreach ($subscriptions as $id => $revision) {
+					$events[] = [$id, $revision, $event];
 				}
 			}
 		}
@@ -665,7 +682,7 @@ function rest_api_webhooks_deliver(int $budget = 300, ?callable $sender = null) 
 
 	do {
 		$due = rest_api_subscriptions_live('AND (s.next_attempt IS NULL OR s.next_attempt <= NOW())
-			AND EXISTS (SELECT 1 FROM rest_api_deliveries AS d WHERE d.subscription_id = s.id)');
+			AND EXISTS (SELECT 1 FROM rest_api_deliveries AS d WHERE d.subscription_id = s.id AND d.revision = s.revision)');
 
 		foreach ($due as $row) {
 			if (time() - $start >= $budget) {
@@ -690,8 +707,9 @@ function rest_api_webhooks_deliver(int $budget = 300, ?callable $sender = null) 
  * @throws RuntimeException
  */
 function rest_api_webhook_send(array $row, callable $sender) : int {
-	$id     = rest_api_int($row['id']);
-	$secret = rest_api_webhook_open(rest_api_str($row['secret']));
+	$id       = rest_api_int($row['id']);
+	$revision = rest_api_int($row['revision']);
+	$secret   = rest_api_webhook_open(rest_api_str($row['secret']));
 
 	if ($secret === '') {
 		rest_api_subscription_disable($row, 'Its signing key cannot be read; delete it and create it again');
@@ -702,9 +720,10 @@ function rest_api_webhook_send(array $row, callable $sender) : int {
 	$events = rest_api_rows(db_fetch_assoc_prepared('SELECT id, payload
 		FROM rest_api_deliveries
 		WHERE subscription_id = ?
+		AND revision = ?
 		ORDER BY id
 		LIMIT ' . REST_API_EVENT_BATCH,
-		[$id]));
+		[$id, $revision]));
 
 	if ($events === []) {
 		return 0;
@@ -740,8 +759,9 @@ function rest_api_webhook_send(array $row, callable $sender) : int {
 		db_execute_prepared("UPDATE rest_api_subscriptions
 			SET failures = 0, failing_since = NULL, next_attempt = NULL,
 				last_attempt = NOW(), last_success = NOW(), last_status = ?, last_error = ''
-			WHERE id = ?",
-			[$status, $id]);
+			WHERE id = ?
+			AND revision = ?",
+			[$status, $id, $revision]);
 
 		return count($ids);
 	}
@@ -751,8 +771,9 @@ function rest_api_webhook_send(array $row, callable $sender) : int {
 	db_execute_prepared('UPDATE rest_api_subscriptions
 		SET failures = failures + 1, failing_since = COALESCE(failing_since, NOW()), next_attempt = NOW() + INTERVAL ? SECOND,
 			last_attempt = NOW(), last_status = ?, last_error = ?
-		WHERE id = ?',
-		[rest_api_webhook_retry_delay(rest_api_int($row['failures'])), $status, $error, $id]);
+		WHERE id = ?
+		AND revision = ?',
+		[rest_api_webhook_retry_delay(rest_api_int($row['failures'])), $status, $error, $id, $revision]);
 
 	if ($status === 410) {
 		rest_api_subscription_disable($row, 'The receiver answered 410 Gone');
@@ -814,6 +835,7 @@ function rest_api_webhooks_poller_bottom(?array $only = null) : void {
 			FROM rest_api_deliveries AS d
 			INNER JOIN rest_api_subscriptions AS s
 			ON s.id = d.subscription_id
+			AND s.revision = d.revision
 			WHERE s.enabled = 'on'
 			AND (s.next_attempt IS NULL OR s.next_attempt <= NOW())
 			LIMIT 1"))) {

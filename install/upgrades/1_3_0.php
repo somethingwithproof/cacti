@@ -2074,6 +2074,7 @@ function upgrade_rest_api() : void {
 	db_install_execute("CREATE TABLE IF NOT EXISTS rest_api_deliveries (
 		id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
 		subscription_id int(10) unsigned NOT NULL default '0',
+		revision int(10) unsigned NOT NULL default '1',
 		payload text NOT NULL,
 		created datetime NOT NULL,
 		PRIMARY KEY (id),
@@ -2095,6 +2096,7 @@ function upgrade_rest_api() : void {
 		url varchar(1024) NOT NULL default '',
 		events varchar(255) NOT NULL default '',
 		secret varchar(255) NOT NULL default '',
+		revision int(10) unsigned NOT NULL default '1',
 		enabled char(2) NOT NULL default 'on',
 		disabled_reason varchar(255) NOT NULL default '',
 		failures int(10) unsigned NOT NULL default '0',

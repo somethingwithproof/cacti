@@ -487,7 +487,7 @@ function rest_api_filter_rows(array $rows, array $fields, array $query) : array 
  * collection or the id of a Get, to a parsed query.
  *
  * @param RestApiFilterNode|null                                 $filter Parsed filter.
- * @param array<int,array{0:string,1:string,2:array<int,mixed>}> $forced Conditions [field, 'eq', [value]].
+ * @param array<int,array{0:string,1:string,2:array<int,mixed>}> $forced Conditions [field, 'eq', [value]] or [field, 'in', values].
  *
  * @return RestApiFilterNode|null
  */
@@ -495,7 +495,10 @@ function rest_api_filter_with(?array $filter, array $forced) : ?array {
 	$nodes = [];
 
 	foreach ($forced as [$field, $op, $values]) {
-		$nodes[] = ['op' => 'cmp', 'field' => $field, 'cmp' => $op, 'value' => $values[0]];
+		// in has one node for each value, as a filter written by a caller has
+		$nodes[] = rest_api_filter_join('or', array_map(function (mixed $value) use ($field, $op) : array {
+			return ['op' => 'cmp', 'field' => $field, 'cmp' => $op === 'in' ? 'eq' : $op, 'value' => $value];
+		}, $op === 'in' ? $values : [$values[0]]));
 	}
 
 	if ($filter !== null) {
@@ -511,7 +514,7 @@ function rest_api_filter_with(?array $filter, array $forced) : ?array {
  * @param RestApiResource                                        $res        Resource.
  * @param int                                                    $user_id    Caller.
  * @param array<string,mixed>                                    $params     Query parameters.
- * @param array<int,array{0:string,1:string,2:array<int,mixed>}> $forced     Extra conditions [field, 'eq', [value]] (parent id, item id).
+ * @param array<int,array{0:string,1:string,2:array<int,mixed>}> $forced     Extra conditions [field, 'eq', [value]] or [field, 'in', values] (parent id, item ids).
  * @param bool                                                   $single     Return one item.
  * @param string                                                 $collection Collection path the page token is bound to.
  *

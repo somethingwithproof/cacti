@@ -1099,6 +1099,7 @@ function rest_api_maintenance(bool $force = false) : void {
 		FROM rest_api_deliveries AS d
 		LEFT JOIN rest_api_subscriptions AS s
 		ON s.id = d.subscription_id
+		AND s.revision = d.revision
 		WHERE s.id IS NULL
 		OR d.created < DATE_SUB(NOW(), INTERVAL 2 DAY)');
 
