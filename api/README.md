@@ -72,6 +72,76 @@ Several objects of one collection can be read or changed in one request ([AIP-23
 * **Creating devices from a template can take seconds for each device.** Use small batches and a retry key, so that a request your client or proxy gave up on can be repeated without creating them twice.
 * **Not available for** creating API keys, whose secret is shown only once, or for operations.
 
+### Webhooks
+
+An administrator can have Cacti send a request to another system when something changes, instead of polling for it.
+
+| Event | Sent when |
+|---|---|
+| `device.status_changed` | A device went down, is recovering or came up. |
+| `threshold.state_changed` | A threshold was breached or returned to normal. Needs the thold plugin. |
+| `operation.finished` | A long-running operation succeeded, failed or was cancelled. |
+| `subscription.test` | You called `:test`. |
+
+#### Subscribe
+
+```
+POST /v1/subscriptions
+{"displayName": "On call", "url": "https://hooks.example.com/cacti", "events": "device.status_changed"}
+```
+
+The answer has a `signingKey`. It is shown this once, so store it. `POST /v1/subscriptions/12:test` sends a test event right away, or with the next poller run when you call it on a remote data collector. Its result is in `lastStatus` and `lastError` of the subscription.
+
+* **Who may subscribe:** REST API administrators who may also make changes with the API, 20 subscriptions each. *Allow Changes Through the API* must be on in the settings. The API key used must be able to read the objects of the events.
+* **What is sent:** only objects the owner of the subscription may see.
+* **Where to:** an `https` address that is public. *Allow Unencrypted Webhooks* and *Allow Webhooks to Private Networks* in the settings loosen this. Link-local addresses, which cloud metadata services use, are always refused.
+
+#### What you receive
+
+```
+POST /cacti
+Content-Type: application/json
+X-Cacti-Signature-256: sha256=<hex>
+
+{"subscription": "subscriptions/12", "sendTime": "2026-01-31T12:00:05Z", "events": [
+  {"id": "evt_…", "type": "device.status_changed", "createTime": "2026-01-31T12:00:02Z", "name": "devices/7",
+   "data": {"id": 7, "description": "core router", "hostname": "192.0.2.7", "siteId": 1, "state": "down", "previousState": "up"}}
+]}
+```
+
+One request has up to 100 events. Answer with any 2xx status within 10 seconds. Redirects are not followed.
+
+**Check the signature** before you use the body. It is the HMAC-SHA256 of the exact bytes received:
+
+```php
+$expected = 'sha256=' . hash_hmac('sha256', file_get_contents('php://input'), $signing_key);
+
+if (!hash_equals($expected, $_SERVER['HTTP_X_CACTI_SIGNATURE_256'] ?? '')) {
+	http_response_code(401);
+	exit;
+}
+```
+
+Refuse a `sendTime` that is more than a few minutes old, so a recorded request cannot be sent to you again.
+
+**Remember the event ids you handled.** An event is sent again when Cacti did not get your answer.
+
+#### When a receiver fails
+
+* Its events wait. Cacti tries again after a minute, then twice as long each time, up to an hour.
+* After 24 hours of failures, or at once when the receiver answers 410, the subscription is switched off. `disabledReason` says why. Set `enabled` to true to start it again.
+* An event waits for two days at most, and 10,000 events for one subscription. The oldest are dropped first.
+
+#### Changes and keys
+
+* Changing `url` or `events`, or switching the subscription off, drops the events that wait. They are never sent to the new address.
+* A subscription belongs to the API key that last changed its address or events or switched it on, and stops when that key is revoked or expires. Renewing the key moves its subscriptions to the replacement.
+* A key that stops working sooner than that one cannot change these settings. It can rename the subscription or switch it off.
+
+#### Timing
+
+The poller compares states once per run, so an event follows a change by up to one polling interval. A device that goes down and comes back between two runs is not reported.
+
 ### Earlier endpoints
 
 These paths predate API keys. They return whole tables without checking permissions row by row, so they need REST API Administration and a key that is not limited to some collections. Use the collections above in new clients.
