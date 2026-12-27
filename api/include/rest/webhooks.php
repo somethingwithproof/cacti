@@ -217,8 +217,13 @@ function rest_api_subscription_create_api(array $values, array $ctx) : array {
 	$key_id  = rest_api_int($ctx['key_id']);
 	$key     = 'whsec_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
 
+	$sealed  = rest_api_webhook_seal($key);
+
+	// until the row is made nothing has changed, so a refusal can be retried with the same retry key
+	rest_api_request_committed(false);
+
 	// a renewal moves the subscriptions of a key under the same lock
-	$id = rest_api_write_locked('keyLimits/' . $user_id, function () use ($user_id, $key_id, $values, $url, $events, $key) : int {
+	$id = rest_api_write_locked('keyLimits/' . $user_id, function () use ($user_id, $key_id, $values, $url, $events, $sealed) : int {
 		if (!empty(db_fetch_cell_prepared('SELECT rotated_to
 			FROM rest_api_keys
 			WHERE id = ?',
@@ -233,10 +238,12 @@ function rest_api_subscription_create_api(array $values, array $ctx) : array {
 			throw new Rest_Api_Error(400, 'SUBSCRIPTION_LIMIT_REACHED', 'An account can have at most ' . REST_API_SUBSCRIPTION_LIMIT . ' subscriptions', ['limit' => REST_API_SUBSCRIPTION_LIMIT]);
 		}
 
+		rest_api_request_committed();
+
 		db_execute_prepared('INSERT INTO rest_api_subscriptions
 			(user_id, key_id, name, url, events, secret, enabled, created)
 			VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
-			[$user_id, $key_id, rest_api_str($values['display_name'] ?? ''), $url, $events, rest_api_webhook_seal($key), ($values['enabled'] ?? true) ? 'on' : '']);
+			[$user_id, $key_id, rest_api_str($values['display_name'] ?? ''), $url, $events, $sealed, ($values['enabled'] ?? true) ? 'on' : '']);
 
 		return rest_api_int(db_fetch_insert_id());
 	});
@@ -254,6 +261,7 @@ function rest_api_subscription_create_api(array $values, array $ctx) : array {
  * limited to subscriptions could have another key's events sent to an address
  * of its own.  It must also last as long as the key before it: what an
  * expiring key sets up must not go on under a key that does not expire.
+ * Another name changes nothing else, so any key may give it one.
  *
  * @param int                 $id      Subscription id.
  * @param array<string,mixed> $values  Changed values.
@@ -268,33 +276,48 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 	$new = $values + $current;
 	$url = rest_api_str($new['url'] ?? '');
 
-	// one that is only switched off need not be valid any more
+	// one that is only renamed or switched off need not be valid any more
 	$enabled = !empty($new['enabled']);
-	$events  = $enabled || isset($values['url']) || isset($values['events'])
+	$events  = ($enabled && empty($current['enabled'])) || isset($values['url']) || isset($values['events'])
 		? rest_api_subscription_check($url, rest_api_str($new['events'] ?? ''), $ctx)
 		: rest_api_str($new['events'] ?? '');
 
 	$user_id = rest_api_int($ctx['user_id']);
 	$name    = rest_api_str($new['display_name'] ?? '');
 	$changed = $url !== rest_api_str($current['url'] ?? '') || $events !== rest_api_str($current['events'] ?? '') || $enabled !== !empty($current['enabled']);
-	$stop    = $changed && !$enabled && !isset($values['url']) && !isset($values['events']);
+	$stop    = !$enabled && !isset($values['url']) && !isset($values['events']);
 	$enabled = $enabled ? 'on' : '';
 
+	// Cacti may have switched it off since it was read, and must not be overruled by a new name
+	if (!$changed) {
+		db_execute_prepared('UPDATE rest_api_subscriptions
+			SET name = ?
+			WHERE id = ?
+			AND user_id = ?',
+			[$name, $id, $user_id]);
+
+		return;
+	}
+
+	rest_api_request_committed(false);
+
 	// a renewal moves the subscriptions of a key under the same lock
-	rest_api_write_locked('keyLimits/' . $user_id, function () use ($id, $user_id, $ctx, $changed, $stop, $name, $url, $events, $enabled) : void {
+	rest_api_write_locked('keyLimits/' . $user_id, function () use ($id, $user_id, $ctx, $stop, $name, $url, $events, $enabled) : void {
 		$key_id = $owner = rest_api_int(db_fetch_cell_prepared('SELECT key_id
 			FROM rest_api_subscriptions
 			WHERE id = ?',
 			[$id]));
 
-		// any key may rename it or switch it off
-		if ($changed && !$stop) {
+		// any key may switch it off
+		if (!$stop) {
 			$key_id = rest_api_int($ctx['key_id']);
 
 			if (rest_api_subscription_key_shorter($key_id, $owner)) {
 				throw new Rest_Api_Error(403, 'KEY_EXPIRES_SOONER', 'This key stops working before the key the subscription belongs to; use that one, or one that lasts as long');
 			}
 		}
+
+		rest_api_request_committed();
 
 		// first the revision, while the row still has its old values: what waits was made for those
 		db_execute_prepared('UPDATE rest_api_subscriptions

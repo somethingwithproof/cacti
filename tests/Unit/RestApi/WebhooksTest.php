@@ -189,6 +189,37 @@ describe('subscriptions', function () {
 		expect($params)->toContain(12, 'https://other.example.com/');
 	});
 
+	it('changes nothing but the name when it is renamed', function () use ($ctx) {
+		$current = ['url' => 'https://hooks.example.com/', 'events' => 'device.status_changed', 'enabled' => true, 'display_name' => 'ci'];
+
+		// by a key that cannot read the events, and with an address the settings no longer allow
+		rest_api_subscription_update_api(3, ['display_name' => 'on call'], ['url' => 'http://hooks.example.com/'] + $current, ['scopes' => 'subscriptions'] + $ctx);
+
+		$made = rest_api_test_statements('rest_api_subscriptions');
+
+		// not whether it is on: Cacti may have switched it off in the meantime
+		expect($made)->toHaveCount(1);
+		expect($made[0][0])->toContain('SET name = ?')->not->toContain('enabled')->not->toContain('failures')->not->toContain('disabled_reason');
+		expect($made[0][1])->toBe(['on call', 3, 1]);
+		expect(rest_api_test_statements('DELETE FROM rest_api_deliveries'))->toBe([]);
+	});
+
+	it('can be tried again with the same retry key when it was refused before anything changed', function () use ($ctx) {
+		$values  = ['display_name' => 'ci', 'url' => 'https://hooks.example.com/', 'events' => 'device.status_changed', 'enabled' => true];
+		$current = ['url' => 'https://other.example.com/'] + $values;
+
+		foreach ([true, false] as $refused) {
+			$GLOBALS['rest_api_test_db']['cell'] = $refused ? 7 : false;
+
+			foreach ([fn () => rest_api_subscription_create_api($values, $ctx), fn () => rest_api_subscription_update_api(3, $values, $current, $ctx)] as $change) {
+				rest_api_request_committed();
+
+				expect(rest_api_test_refusal($change) !== '')->toBe($refused);
+				expect(rest_api_request_state()['committed'])->toBe(!$refused);
+			}
+		}
+	});
+
 	it('drops waiting events when it is switched off or deleted', function () use ($ctx) {
 		rest_api_subscription_update_api(3, ['enabled' => false], ['url' => 'https://hooks.example.com/', 'events' => 'device.status_changed', 'enabled' => true], $ctx);
 		rest_api_subscription_delete_api(4, [], [], $ctx);
