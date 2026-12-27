@@ -134,6 +134,10 @@ describe('webhook addresses', function () {
 });
 
 describe('subscriptions', function () {
+	beforeEach(function () : void {
+		$GLOBALS['rest_api_test_db']['row'] = ['key_id' => 9, 'secret' => rest_api_webhook_seal('whsec_test')];
+	});
+
 	$ctx = ['user_id' => 1, 'key_id' => 9, 'scopes' => '*', 'username' => 'admin'];
 
 	it('are for administrators, and never show the signing key', function () {
@@ -218,6 +222,29 @@ describe('subscriptions', function () {
 				expect(rest_api_request_state()['committed'])->toBe(!$refused);
 			}
 		}
+	});
+
+	it('keeps its key when it is switched off with its other values sent back unchanged', function () use ($ctx) {
+		$current = ['url' => 'https://hooks.example.com/', 'events' => 'device.status_changed,operation.finished', 'enabled' => true, 'display_name' => 'ci'];
+
+		// by a key that ends sooner and cannot read the events
+		$GLOBALS['rest_api_test_db']['cell'] = 7;
+
+		rest_api_subscription_update_api(3, ['enabled' => false, 'events' => 'operation.finished, device.status_changed'] + $current, $current, ['key_id' => 12, 'scopes' => 'subscriptions'] + $ctx);
+
+		expect(rest_api_test_statements('UPDATE rest_api_subscriptions')[0][1])->toContain(9)->not->toContain(12);
+	});
+
+	it('cannot be switched on when its signing key cannot be read', function () use ($ctx) {
+		$GLOBALS['rest_api_test_db']['row'] = ['key_id' => 9, 'secret' => 'broken'];
+
+		$current = ['url' => 'https://hooks.example.com/', 'events' => 'device.status_changed', 'enabled' => false];
+
+		expect(rest_api_test_refusal(fn () => rest_api_subscription_update_api(3, ['enabled' => true], $current, $ctx)))->toBe('SIGNING_KEY_UNREADABLE');
+		expect(rest_api_test_statements('UPDATE rest_api_subscriptions'))->toBe([]);
+
+		// but it can be switched off
+		expect(rest_api_test_refusal(fn () => rest_api_subscription_update_api(3, ['enabled' => false], ['enabled' => true] + $current, $ctx)))->toBe('');
 	});
 
 	it('drops waiting events when it is switched off or deleted', function () use ($ctx) {

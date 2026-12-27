@@ -276,16 +276,19 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 	$new = $values + $current;
 	$url = rest_api_str($new['url'] ?? '');
 
-	// one that is only renamed or switched off need not be valid any more
+	// what is sent back unchanged is no change
 	$enabled = !empty($new['enabled']);
-	$events  = ($enabled && empty($current['enabled'])) || isset($values['url']) || isset($values['events'])
+	$moved   = $url !== rest_api_str($current['url'] ?? '') || rest_api_events_normalize(rest_api_str($new['events'] ?? '')) !== rest_api_str($current['events'] ?? '');
+
+	// one that is only renamed or switched off need not be valid any more
+	$events  = $moved || ($enabled && empty($current['enabled']))
 		? rest_api_subscription_check($url, rest_api_str($new['events'] ?? ''), $ctx)
 		: rest_api_str($new['events'] ?? '');
 
 	$user_id = rest_api_int($ctx['user_id']);
 	$name    = rest_api_str($new['display_name'] ?? '');
-	$changed = $url !== rest_api_str($current['url'] ?? '') || $events !== rest_api_str($current['events'] ?? '') || $enabled !== !empty($current['enabled']);
-	$stop    = !$enabled && !isset($values['url']) && !isset($values['events']);
+	$changed = $moved || $enabled !== !empty($current['enabled']);
+	$stop    = !$enabled && !$moved;
 	$enabled = $enabled ? 'on' : '';
 
 	// Cacti may have switched it off since it was read, and must not be overruled by a new name
@@ -303,10 +306,12 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 
 	// a renewal moves the subscriptions of a key under the same lock
 	rest_api_write_locked('keyLimits/' . $user_id, function () use ($id, $user_id, $ctx, $stop, $name, $url, $events, $enabled) : void {
-		$key_id = $owner = rest_api_int(db_fetch_cell_prepared('SELECT key_id
+		$row = rest_api_row(db_fetch_row_prepared('SELECT key_id, secret
 			FROM rest_api_subscriptions
 			WHERE id = ?',
 			[$id]));
+
+		$key_id = $owner = rest_api_int($row['key_id'] ?? 0);
 
 		// any key may switch it off
 		if (!$stop) {
@@ -315,6 +320,10 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 			if (rest_api_subscription_key_shorter($key_id, $owner)) {
 				throw new Rest_Api_Error(403, 'KEY_EXPIRES_SOONER', 'This key stops working before the key the subscription belongs to; use that one, or one that lasts as long');
 			}
+		}
+
+		if ($enabled === 'on' && rest_api_webhook_open(rest_api_str($row['secret'] ?? '')) === '') {
+			throw new Rest_Api_Error(400, 'SIGNING_KEY_UNREADABLE', 'Cacti cannot read the signing key of this subscription any more; delete it and create it again');
 		}
 
 		rest_api_request_committed();
