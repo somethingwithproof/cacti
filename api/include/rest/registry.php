@@ -492,7 +492,7 @@ function rest_api_core_resources() : array {
 	$r['subscriptions'] = [
 		'title'        => 'Webhook Subscriptions',
 		'schema'       => 'Subscription',
-		'description'  => 'Addresses that are sent an event when a device changes status, a threshold changes state or an operation finishes. For administrators, who see their own. Events are sent by the poller, signed with the key returned by Create, and tried again when a receiver fails; after 24 hours of failures the subscription is switched off. A subscription belongs to the API key that changed it last, and stops with it.',
+		'description'  => 'Addresses that are sent an event when a device changes status, a threshold changes state or an operation finishes. For administrators, who see their own. Events are sent by the poller, signed with the key returned by Create, and tried again when a receiver fails; after 24 hours of failures the subscription is switched off. A subscription belongs to the API key that last changed its address or events or switched it on, and stops with it.',
 		'realm'        => ['rest_api_admin.php'],
 		'from'         => 'rest_api_subscriptions AS s',
 		'id'           => 's.id',

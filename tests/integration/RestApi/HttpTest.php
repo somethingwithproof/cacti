@@ -832,8 +832,8 @@ describe('HTTP: changes', function () {
 			set_config_option('rest_api_page_size_max', '40');
 
 			// more than one round of the comparison, and more objects a lookup than a page may have
-			db_execute_prepared("INSERT INTO rest_api_operations (user_id, verb, target, state, created, ended)
-				VALUES " . implode(', ', array_fill(0, 510, "(1, 'e2e.many', ?, 'succeeded', NOW(), NOW())")), array_fill(0, 510, 'devices/1'));
+			db_execute_prepared('INSERT INTO rest_api_operations (user_id, verb, target, state, created, ended)
+				VALUES ' . implode(', ', array_fill(0, 510, "(1, 'e2e.many', ?, 'succeeded', NOW(), NOW())")), array_fill(0, 510, 'devices/1'));
 
 			expect(rest_api_events_collect())->toBe(510);
 			expect(rest_api_events_collect())->toBe(0);
@@ -885,17 +885,31 @@ describe('HTTP: changes', function () {
 
 			$new = rest_api_key_replace((int) $keys[0]['id'], 1);
 
+			// as it ends in practice; the test key itself lasts one day
+			db_execute_prepared('UPDATE rest_api_keys SET grace_until = NOW() + INTERVAL 1 HOUR WHERE id = ?', [$keys[0]['id']]);
+
 			$old = ['Authorization' => 'Bearer ' . $keys[0]['key']];
 
 			rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['displayName' => 'e2e old key']);
 			expect(rest_api_e2e('/' . $made[0]['name'])['json'])->toMatchArray(['displayName' => 'e2e old key', 'keyId' => $new['id']]);
 
-			// nothing the old key sets up may go on after its grace period
+			// nothing the old key sets up may go on after its grace period, not through a key it makes either
+			$child  = rest_api_e2e('/keys', $old, 'POST', ['displayName' => 'e2e hook child', 'scopes' => '*', 'lifetimeDays' => 1])['json'];
+			$childs = ['Authorization' => 'Bearer ' . $child['key']];
+
+			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $childs, 'PATCH', ['url' => 'https://late.example.com/'])))->toBe('KEY_EXPIRES_SOONER');
+
+			$short  = rest_api_e2e('/subscriptions', $childs, 'POST', ['displayName' => 'e2e short', 'url' => 'https://late.example.com/', 'events' => 'operation.finished'])['json'];
+			$made[] = $short;
+
+			rest_api_e2e('/' . $short['name'], ['Authorization' => 'Bearer ' . $new['token']], 'PATCH', ['displayName' => 'e2e renamed']);
+			expect(rest_api_e2e('/' . $short['name'])['json'])->toMatchArray(['displayName' => 'e2e renamed', 'keyId' => $child['id']]);
+
 			expect(rest_api_e2e_reason(rest_api_e2e('/subscriptions', $old, 'POST', ['displayName' => 'e2e late', 'url' => 'https://late.example.com/', 'events' => 'operation.finished'])))->toBe('KEY_RENEWED');
-			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['url' => 'https://late.example.com/'])))->toBe('KEY_RENEWED');
-			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['events' => 'device.status_changed'])))->toBe('KEY_RENEWED');
+			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['url' => 'https://late.example.com/'])))->toBe('KEY_EXPIRES_SOONER');
+			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['events' => 'device.status_changed'])))->toBe('KEY_EXPIRES_SOONER');
 			expect(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['enabled' => false])['json'])->toMatchArray(['enabled' => false, 'keyId' => $new['id']]);
-			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['enabled' => true])))->toBe('KEY_RENEWED');
+			expect(rest_api_e2e_reason(rest_api_e2e('/' . $made[0]['name'], $old, 'PATCH', ['enabled' => true])))->toBe('KEY_EXPIRES_SOONER');
 			expect(rest_api_e2e('/' . $made[0]['name'], ['Authorization' => 'Bearer ' . $new['token']], 'PATCH', ['enabled' => true])['json'])->toMatchArray(['enabled' => true, 'keyId' => $new['id']]);
 
 			// what nobody will send is removed by the hourly clean-up

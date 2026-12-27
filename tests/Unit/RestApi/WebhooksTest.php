@@ -236,8 +236,15 @@ describe('event collection', function () {
 		rest_api_test_event_db([]);
 
 		expect(rest_api_events_collect())->toBe(0);
-		expect(array_column($GLOBALS['rest_api_test_sql'], 0))->toHaveCount(2);
 		expect(rest_api_test_statements('DELETE FROM rest_api_event_state'))->toHaveCount(1);
+
+		// under the lock, or it could remove what a new subscription just recorded
+		$order = array_column($GLOBALS['rest_api_test_sql'], 0);
+
+		expect($order)->toHaveCount(5);
+		expect($order[1])->toContain('INSERT IGNORE INTO rest_api_locks');
+		expect($order[2])->toContain('FROM rest_api_subscriptions');
+		expect($order[3])->toContain('DELETE FROM rest_api_event_state');
 
 		$GLOBALS['rest_api_test_sql']                     = [];
 		$GLOBALS['rest_api_test_settings']['api_enabled'] = '';

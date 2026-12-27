@@ -181,29 +181,22 @@ function rest_api_subscription_check(string $url, string $events, array $ctx) : 
 }
 
 /**
- * Whether a key was renewed and only works until its grace period ends.
+ * Whether a key stops working before the one a subscription belongs to.
  *
  * @param int $key_id Key of the request.
+ * @param int $owner  Key the subscription belongs to.
  *
  * @return bool
  */
-function rest_api_subscription_key_renewed(int $key_id) : bool {
-	return !empty(db_fetch_cell_prepared('SELECT rotated_to
-		FROM rest_api_keys
-		WHERE id = ?',
-		[$key_id]));
-}
-
-/**
- * Refuse a renewed key: what it sets up would either stop with it or, given
- * to its replacement, go on after it.
- *
- * @return never
- *
- * @throws Rest_Api_Error
- */
-function rest_api_subscription_refuse_renewed() : never {
-	throw new Rest_Api_Error(403, 'KEY_RENEWED', 'This key was renewed; use its replacement to create a subscription, switch it on or change its url or events');
+function rest_api_subscription_key_shorter(int $key_id, int $owner) : bool {
+	return !empty(db_fetch_cell_prepared("SELECT 1
+		FROM rest_api_keys AS k
+		INNER JOIN rest_api_keys AS o
+		ON o.id = ?
+		WHERE k.id = ?
+		AND o.revoked = ''
+		AND COALESCE(k.grace_until, k.expires, '9999-12-31') < COALESCE(o.grace_until, o.expires, '9999-12-31')",
+		[$owner, $key_id]));
 }
 
 /**
@@ -221,25 +214,32 @@ function rest_api_subscription_create_api(array $values, array $ctx) : array {
 	$url     = rest_api_str($values['url'] ?? '');
 	$events  = rest_api_subscription_check($url, rest_api_str($values['events'] ?? ''), $ctx);
 
-	if (rest_api_subscription_key_renewed(rest_api_int($ctx['key_id']))) {
-		rest_api_subscription_refuse_renewed();
-	}
+	$key_id  = rest_api_int($ctx['key_id']);
+	$key     = 'whsec_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
 
-	if (rest_api_int(db_fetch_cell_prepared('SELECT COUNT(*)
-		FROM rest_api_subscriptions
-		WHERE user_id = ?',
-		[$user_id])) >= REST_API_SUBSCRIPTION_LIMIT) {
-		throw new Rest_Api_Error(400, 'SUBSCRIPTION_LIMIT_REACHED', 'An account can have at most ' . REST_API_SUBSCRIPTION_LIMIT . ' subscriptions', ['limit' => REST_API_SUBSCRIPTION_LIMIT]);
-	}
+	// a renewal moves the subscriptions of a key under the same lock
+	$id = rest_api_write_locked('keyLimits/' . $user_id, function () use ($user_id, $key_id, $values, $url, $events, $key) : int {
+		if (!empty(db_fetch_cell_prepared('SELECT rotated_to
+			FROM rest_api_keys
+			WHERE id = ?',
+			[$key_id]))) {
+			throw new Rest_Api_Error(403, 'KEY_RENEWED', 'This key was renewed and stops soon, and the subscription would stop with it; use its replacement');
+		}
 
-	$key = 'whsec_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+		if (rest_api_int(db_fetch_cell_prepared('SELECT COUNT(*)
+			FROM rest_api_subscriptions
+			WHERE user_id = ?',
+			[$user_id])) >= REST_API_SUBSCRIPTION_LIMIT) {
+			throw new Rest_Api_Error(400, 'SUBSCRIPTION_LIMIT_REACHED', 'An account can have at most ' . REST_API_SUBSCRIPTION_LIMIT . ' subscriptions', ['limit' => REST_API_SUBSCRIPTION_LIMIT]);
+		}
 
-	db_execute_prepared('INSERT INTO rest_api_subscriptions
-		(user_id, key_id, name, url, events, secret, enabled, created)
-		VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
-		[$user_id, rest_api_int($ctx['key_id']), rest_api_str($values['display_name'] ?? ''), $url, $events, rest_api_webhook_seal($key), ($values['enabled'] ?? true) ? 'on' : '']);
+		db_execute_prepared('INSERT INTO rest_api_subscriptions
+			(user_id, key_id, name, url, events, secret, enabled, created)
+			VALUES (?, ?, ?, ?, ?, ?, ?, NOW())',
+			[$user_id, $key_id, rest_api_str($values['display_name'] ?? ''), $url, $events, rest_api_webhook_seal($key), ($values['enabled'] ?? true) ? 'on' : '']);
 
-	$id = rest_api_int(db_fetch_insert_id());
+		return rest_api_int(db_fetch_insert_id());
+	});
 
 	rest_api_events_begin($events);
 
@@ -249,9 +249,11 @@ function rest_api_subscription_create_api(array $values, array $ctx) : array {
 /**
  * Change a subscription.
  *
- * It belongs to the key that changed it last, unless that one was renewed.  That key must be able to read
- * the events itself, or a key limited to subscriptions could have another
- * key's events sent to an address of its own.
+ * It belongs to the key that last changed its address or events or switched
+ * it on.  That key must be able to read the events itself, or a key
+ * limited to subscriptions could have another key's events sent to an address
+ * of its own.  It must also last as long as the key before it: what an
+ * expiring key sets up must not go on under a key that does not expire.
  *
  * @param int                 $id      Subscription id.
  * @param array<string,mixed> $values  Changed values.
@@ -272,27 +274,37 @@ function rest_api_subscription_update_api(int $id, array $values, array $current
 		? rest_api_subscription_check($url, rest_api_str($new['events'] ?? ''), $ctx)
 		: rest_api_str($new['events'] ?? '');
 
-	$key_id = rest_api_int($ctx['key_id']);
-
-	if (rest_api_subscription_key_renewed($key_id)) {
-		if ($url !== rest_api_str($current['url'] ?? '') || $events !== rest_api_str($current['events'] ?? '') || ($enabled && empty($current['enabled']))) {
-			rest_api_subscription_refuse_renewed();
-		}
-
-		// it may rename it or switch it off, but not take it back from the replacement
-		$key_id = rest_api_int($current['key_id'] ?? 0);
-	}
-
+	$user_id = rest_api_int($ctx['user_id']);
+	$name    = rest_api_str($new['display_name'] ?? '');
+	$changed = $url !== rest_api_str($current['url'] ?? '') || $events !== rest_api_str($current['events'] ?? '') || $enabled !== !empty($current['enabled']);
+	$stop    = $changed && !$enabled && !isset($values['url']) && !isset($values['events']);
 	$enabled = $enabled ? 'on' : '';
 
-	// first the revision, while the row still has its old values: what waits was made for those
-	db_execute_prepared('UPDATE rest_api_subscriptions
-		SET revision = revision + IF(BINARY url != ? OR events != ? OR key_id != ? OR enabled != ?, 1, 0),
-			name = ?, url = ?, events = ?, enabled = ?, key_id = ?,
-			failures = 0, failing_since = NULL, next_attempt = NULL, disabled_reason = \'\'
-		WHERE id = ?
-		AND user_id = ?',
-		[$url, $events, $key_id, $enabled, rest_api_str($new['display_name'] ?? ''), $url, $events, $enabled, $key_id, $id, rest_api_int($ctx['user_id'])]);
+	// a renewal moves the subscriptions of a key under the same lock
+	rest_api_write_locked('keyLimits/' . $user_id, function () use ($id, $user_id, $ctx, $changed, $stop, $name, $url, $events, $enabled) : void {
+		$key_id = $owner = rest_api_int(db_fetch_cell_prepared('SELECT key_id
+			FROM rest_api_subscriptions
+			WHERE id = ?',
+			[$id]));
+
+		// any key may rename it or switch it off
+		if ($changed && !$stop) {
+			$key_id = rest_api_int($ctx['key_id']);
+
+			if (rest_api_subscription_key_shorter($key_id, $owner)) {
+				throw new Rest_Api_Error(403, 'KEY_EXPIRES_SOONER', 'This key stops working before the key the subscription belongs to; use that one, or one that lasts as long');
+			}
+		}
+
+		// first the revision, while the row still has its old values: what waits was made for those
+		db_execute_prepared('UPDATE rest_api_subscriptions
+			SET revision = revision + IF(BINARY url != ? OR events != ? OR key_id != ? OR enabled != ?, 1, 0),
+				name = ?, url = ?, events = ?, enabled = ?, key_id = ?,
+				failures = 0, failing_since = NULL, next_attempt = NULL, disabled_reason = \'\'
+			WHERE id = ?
+			AND user_id = ?',
+			[$url, $events, $key_id, $enabled, $name, $url, $events, $enabled, $key_id, $id, $user_id]);
+	});
 
 	rest_api_deliveries_drop($id);
 
@@ -489,15 +501,6 @@ function rest_api_events_collect(?array $only = null) : int {
 		return 0;
 	}
 
-	$live = rest_api_subscriptions_live();
-
-	// states kept from an earlier subscription would turn into old news later
-	if ($live === []) {
-		db_execute('DELETE FROM rest_api_event_state');
-
-		return 0;
-	}
-
 	try {
 		$lock = rest_api_write_lock('events', 5.0, 300);
 	} catch (Rest_Api_Error) {
@@ -508,6 +511,16 @@ function rest_api_events_collect(?array $only = null) : int {
 	$queued = 0;
 
 	try {
+		// read under the lock: a subscription made since would lose the states recorded for it
+		$live = rest_api_subscriptions_live();
+
+		// states kept from an earlier subscription would turn into old news later
+		if ($live === []) {
+			db_execute('DELETE FROM rest_api_event_state');
+
+			return 0;
+		}
+
 		foreach (rest_api_event_types() as $type => $def) {
 			if ($only !== null && !in_array($type, $only, true)) {
 				continue;
@@ -529,17 +542,24 @@ function rest_api_events_collect(?array $only = null) : int {
 
 /**
  * Start to follow events: record the present states, so that everything
- * after a subscription was made is news and nothing before it is.
+ * after a subscription was made is news.  Where another subscription follows
+ * them already, news since the last poll counts as well.
  *
  * @param string $events Comma separated event names.
  *
  * @return void
  */
 function rest_api_events_begin(string $events) : void {
-	foreach (array_intersect_key(rest_api_event_types(), array_flip(explode(',', $events))) as $def) {
-		if (!rest_api_events_followed($def['kind'])) {
-			rest_api_events_baseline($def);
-		}
+	try {
+		rest_api_write_locked('events', function () use ($events) : void {
+			foreach (array_intersect_key(rest_api_event_types(), array_flip(explode(',', $events))) as $def) {
+				if (!rest_api_events_followed($def['kind'])) {
+					rest_api_events_baseline($def);
+				}
+			}
+		});
+	} catch (Rest_Api_Error) {
+		// a long collection holds the lock; the next one starts from what it finds
 	}
 }
 

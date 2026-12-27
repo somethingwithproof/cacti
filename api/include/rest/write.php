@@ -487,6 +487,28 @@ function rest_api_write_unlock(string $name, string $token) : void {
 }
 
 /**
+ * Do something while holding a write lock.
+ *
+ * @template T
+ *
+ * @param string       $name Resource name.
+ * @param callable():T $do   What to do.
+ *
+ * @return T
+ *
+ * @throws Rest_Api_Error When it stays locked.
+ */
+function rest_api_write_locked(string $name, callable $do) : mixed {
+	$lock = rest_api_write_lock($name);
+
+	try {
+		return $do();
+	} finally {
+		rest_api_write_unlock($name, $lock);
+	}
+}
+
+/**
  * Issue a key within the user's limit. Keys of one user are issued one at a
  * time, so requests made at the same moment cannot pass the limit together.
  *
@@ -499,14 +521,7 @@ function rest_api_write_unlock(string $name, string $token) : void {
  * @throws Rest_Api_Error When other requests keep the user's keys locked.
  */
 function rest_api_key_issue(int $user_id, int $replacing, callable $issue) : array|false|null {
-	$name = 'keyLimits/' . $user_id;
-	$lock = rest_api_write_lock($name);
-
-	try {
-		return rest_api_key_limit_reached($user_id, $replacing) ? null : $issue();
-	} finally {
-		rest_api_write_unlock($name, $lock);
-	}
+	return rest_api_write_locked('keyLimits/' . $user_id, fn () : array|false|null => rest_api_key_limit_reached($user_id, $replacing) ? null : $issue());
 }
 
 /**
