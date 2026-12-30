@@ -402,15 +402,18 @@ function rest_api_subscription_test_api(int $id, array $body, array $current, ar
  *
  * One whose key was revoked, expired or deleted is switched off.  One whose
  * owner is disabled, blocked or no administrator any more is left alone, and
- * works again when they are.
+ * works again when they are.  While the owner is locked nothing is sent, but
+ * events are still collected: failed sign-ins of anyone can lock an account,
+ * and must not make its events disappear.
  *
- * @param string $and Extra SQL condition.
+ * @param string $and    Extra SQL condition.
+ * @param bool   $locked Include those of locked owners.
  *
  * @return array<int,RestApiRow>
  */
-function rest_api_subscriptions_live(string $and = '') : array {
+function rest_api_subscriptions_live(string $and = '', bool $locked = false) : array {
 	$rows = rest_api_rows(db_fetch_assoc('SELECT s.*, k.id AS found_key, k.scopes, k.revoked, k.expires, k.grace_until,
-		u.enabled AS user_enabled, l.blocked
+		u.enabled AS user_enabled, u.locked, u.failed_attempts, u.lastfail, l.blocked
 		FROM rest_api_subscriptions AS s
 		LEFT JOIN rest_api_keys AS k
 		ON k.id = s.key_id
@@ -421,7 +424,7 @@ function rest_api_subscriptions_live(string $and = '') : array {
 		WHERE s.enabled = \'on\' ' . $and . '
 		ORDER BY s.id'));
 
-	return array_values(array_filter($rows, function (array $row) : bool {
+	return array_values(array_filter($rows, function (array $row) use ($locked) : bool {
 		$status = empty($row['found_key']) ? 'deleted' : rest_api_key_status($row);
 
 		if (in_array($status, ['deleted', 'revoked', 'expired'], true)) {
@@ -433,6 +436,7 @@ function rest_api_subscriptions_live(string $and = '') : array {
 		$user_id = rest_api_int($row['user_id']);
 
 		return ($row['user_enabled'] ?? '') === 'on' && ($row['blocked'] ?? '') !== 'on'
+			&& ($locked || ($row['locked'] ?? '') !== 'on' || rest_api_lock_expired($row))
 			&& rest_api_user_can_use_api($user_id) && rest_api_user_is_admin($user_id);
 	}));
 }
@@ -544,7 +548,7 @@ function rest_api_events_collect(?array $only = null) : int {
 
 	try {
 		// read under the lock: a subscription made since would lose the states recorded for it
-		$live = rest_api_subscriptions_live();
+		$live = rest_api_subscriptions_live('', true);
 
 		// states kept from an earlier subscription would turn into old news later
 		if ($live === []) {

@@ -93,7 +93,7 @@ POST /v1/subscriptions
 The answer has a `signingKey`. It is shown this once, so store it. `POST /v1/subscriptions/12:test` sends a test event right away, or with the next poller run when you call it on a remote data collector. Its result is in `lastStatus` and `lastError` of the subscription.
 
 * **Who may subscribe:** REST API administrators who may also make changes with the API, 20 subscriptions each. *Allow Changes Through the API* must be on in the settings. The API key used must be able to read the objects of the events.
-* **What is sent:** only objects the owner of the subscription may see.
+* **What is sent:** only objects the owner of the subscription may see. While the owner's account is locked, events wait, for two days at most, and are sent when it is unlocked or a lock from failed sign-ins has expired. Events that happen while the account is disabled are not sent.
 * **Where to:** an `https` address that is public. *Allow Unencrypted Webhooks* and *Allow Webhooks to Private Networks* in the settings loosen this. Link-local addresses, which cloud metadata services use, are always refused.
 
 #### What you receive

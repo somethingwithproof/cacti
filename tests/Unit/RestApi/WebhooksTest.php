@@ -50,6 +50,7 @@ function rest_api_test_subscription(array $with = []) : array {
 		'expires'       => null,
 		'grace_until'   => null,
 		'user_enabled'  => 'on',
+		'locked'        => '',
 		'blocked'       => null,
 	];
 }
@@ -428,6 +429,20 @@ describe('event collection', function () {
 
 		expect(rest_api_test_statements("SET enabled = ''"))->toBe([]);
 	});
+
+	it('keeps the events of a locked owner and sends them once the lock has ended', function (int $attempts, int $ago, bool $served) use ($down, $seen) {
+		$GLOBALS['rest_api_test_settings'] = ['secpass_lockfailed' => '3', 'secpass_unlocktime' => '10'] + $GLOBALS['rest_api_test_settings'];
+
+		rest_api_test_event_db([rest_api_test_subscription(['locked' => 'on', 'failed_attempts' => (string) $attempts, 'lastfail' => (string) (time() - $ago)])], $down, $seen);
+
+		expect(rest_api_events_collect())->toBe(1);
+		expect(rest_api_subscriptions_live())->toHaveCount($served ? 1 : 0);
+		expect(rest_api_test_statements("SET enabled = ''"))->toBe([]);
+	})->with([
+		'failed sign-ins, unlock time passed'      => [3, 660, true],
+		'failed sign-ins, unlock time not reached' => [3, 540, false],
+		'administrator'                            => [0, 660, false],
+	]);
 
 	it('drops the oldest events of a subscription that has too many', function () use ($down, $seen) {
 		rest_api_test_event_db([rest_api_test_subscription()], $down, $seen);

@@ -769,6 +769,7 @@ describe('HTTP: changes', function () {
 	it('gives every owner only the devices they may see, and nothing to one who is no administrator', function () {
 		$users = [];
 		$made  = [];
+		$locks = ['secpass_lockfailed' => read_config_option('secpass_lockfailed'), 'secpass_unlocktime' => read_config_option('secpass_unlocktime')];
 
 		foreach (['e2e-hook-some' => [3, 7, 30, 31], 'e2e-hook-demoted' => [3, 7, 30]] as $username => $realms) {
 			db_execute_prepared("INSERT INTO user_auth (username, password, realm, full_name, enabled, policy_hosts, policy_graphs, policy_trees, policy_graph_templates) VALUES (?, '', 0, '', 'on', 2, 2, 2, 2)", [$username]);
@@ -804,7 +805,35 @@ describe('HTTP: changes', function () {
 
 			expect(array_column($queued, 'subscription_id'))->toEqual([$made[0]]);
 			expect(json_decode($queued[0]['payload'], true)['name'])->toBe('devices/' . $devices[0]);
+
+			// a locked owner is sent nothing; what waits, and what happens meanwhile, is kept until the lock ends
+			$sent   = 0;
+			$sender = function () use (&$sent): array {
+				$sent++;
+
+				return ['status' => 200, 'error' => ''];
+			};
+
+			db_execute_prepared("UPDATE user_auth SET locked = 'on' WHERE id = ?", [$users[0]]);
+			db_execute_prepared('UPDATE host SET status = 3 WHERE id = ?', [$devices[0]]);
+			expect(rest_api_events_collect())->toBe(1);
+			expect(rest_api_webhooks_deliver(20, $sender))->toBe(0);
+			expect($sent)->toBe(0);
+
+			// the lock of failed sign-ins ends by itself, though the account stays marked as locked
+			set_config_option('secpass_lockfailed', '3');
+			set_config_option('secpass_unlocktime', '10');
+			db_execute_prepared('UPDATE user_auth SET failed_attempts = 3, lastfail = ? WHERE id = ?', [time() - 540, $users[0]]);
+			expect(rest_api_webhooks_deliver(20, $sender))->toBe(0);
+
+			db_execute_prepared('UPDATE user_auth SET lastfail = ? WHERE id = ?', [time() - 660, $users[0]]);
+			expect(rest_api_webhooks_deliver(20, $sender))->toBe(2);
+			expect($sent)->toBe(1);
 		} finally {
+			foreach ($locks as $name => $value) {
+				set_config_option($name, $value);
+			}
+
 			foreach ($users as $i => $user_id) {
 				db_execute_prepared('DELETE FROM rest_api_subscriptions WHERE id = ?', [$made[$i]]);
 				rest_api_deliveries_drop($made[$i]);
