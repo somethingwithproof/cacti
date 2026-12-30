@@ -1808,6 +1808,10 @@ INSERT INTO `table_indexes` VALUES ('rest_api_buckets',0,'PRIMARY',1,'scope','A'
 INSERT INTO `table_indexes` VALUES ('rest_api_deliveries',0,'PRIMARY',1,'id','A',0,NULL,NULL,'','BTREE','');
 INSERT INTO `table_indexes` VALUES ('rest_api_deliveries',1,'subscription_id',1,'subscription_id','A',0,NULL,NULL,'','BTREE','');
 INSERT INTO `table_indexes` VALUES ('rest_api_deliveries',1,'subscription_id',2,'id','A',0,NULL,NULL,'','BTREE','');
+INSERT INTO `table_indexes` VALUES ('rest_api_delivery_history',1,'attempted',1,'attempted','A',0,NULL,NULL,'','BTREE','');
+INSERT INTO `table_indexes` VALUES ('rest_api_delivery_history',0,'PRIMARY',1,'id','A',0,NULL,NULL,'','BTREE','');
+INSERT INTO `table_indexes` VALUES ('rest_api_delivery_history',1,'subscription_id',1,'subscription_id','A',0,NULL,NULL,'','BTREE','');
+INSERT INTO `table_indexes` VALUES ('rest_api_delivery_history',1,'subscription_id',2,'id','A',0,NULL,NULL,'','BTREE','');
 INSERT INTO `table_indexes` VALUES ('rest_api_event_state',0,'PRIMARY',1,'kind','A',0,NULL,NULL,'','BTREE','');
 INSERT INTO `table_indexes` VALUES ('rest_api_event_state',0,'PRIMARY',2,'object_id','A',0,NULL,NULL,'','BTREE','');
 INSERT INTO `table_indexes` VALUES ('rest_api_keys',0,'prefix',1,'prefix','A',0,NULL,NULL,'','BTREE','');
